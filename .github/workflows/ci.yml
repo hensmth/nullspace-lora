@@ -1,0 +1,290 @@
+name: NullSpace-LoRA CI
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "17 4 * * 0"
+  workflow_dispatch:
+
+concurrency:
+  group: nullspace-lora-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint-and-static:
+    name: Lint, Static Guards, Wheel/Sdist & 95e5d26 Bijection
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: "pyproject.toml"
+      - name: Sync dev environment
+        run: uv sync --extra dev
+      - name: Ruff lint
+        run: uv run --no-sync ruff check nullspace_lora tests examples scripts
+      - name: Verify deterministic hero SVG
+        run: uv run --no-sync python scripts/generate_hero_chart.py --check
+      - name: Bash syntax & --help safety check
+        run: |
+          bash -n scripts/reproduce.sh scripts/setup_lean.sh scripts/colab_quickstart.sh
+          bash scripts/reproduce.sh --help > /dev/null
+          bash scripts/colab_quickstart.sh --help > /dev/null
+      - name: Verify CODE_SHA256SUMS.txt & 95e5d26 5-pair byte bijection
+        run: |
+          sha256sum -c CODE_SHA256SUMS.txt
+          uv run --no-sync python -c "from pathlib import Path; import scripts.verify_results as vr; print(vr._verify_code_shas(Path('.')))"
+      - name: Verify shell executable bits
+        run: |
+          for f in scripts/reproduce.sh scripts/setup_lean.sh scripts/colab_quickstart.sh; do
+            test -x "$f"
+          done
+      - name: Build wheel + sdist, verify PEP 639 licenses/METADATA, zero-torch core install & sdist roundtrip
+        run: |
+          rm -rf /tmp/nsl-dist /tmp/nsl-sdist-dist /tmp/nsl-whl-venv
+          uv build --wheel --sdist --out-dir /tmp/nsl-dist
+          uv run --no-sync python - <<'PY'
+          import tarfile
+          import zipfile
+          from pathlib import Path
+
+          whls = list(Path("/tmp/nsl-dist").glob("nullspace_lora-1.0.0-*.whl"))
+          sdists = list(Path("/tmp/nsl-dist").glob("nullspace_lora-1.0.0.tar.gz"))
+          assert len(whls) == 1, f"Expected single 1.0.0 wheel, got {whls}"
+          assert len(sdists) == 1, f"Expected single 1.0.0 sdist, got {sdists}"
+          with zipfile.ZipFile(whls[0]) as zf:
+              names = set(zf.namelist())
+              meta_name = next(n for n in names if n.endswith(".dist-info/METADATA"))
+              meta = zf.read(meta_name).decode("utf-8")
+          tops = {n.split("/")[0] for n in names if "/" in n and not n.split("/")[0].endswith(".dist-info")}
+          assert tops == {"nullspace_lora"}, f"Unexpected wheel top-level dirs: {tops}"
+          assert not any(n.endswith(".pyc") for n in names), "Found .pyc inside wheel"
+          assert not any("arena_core" in n or n.startswith("results/") for n in names), "Unexpected files in wheel"
+          for req in ("LICENSE", "NOTICE", "LICENSES/APACHE-2.0.txt", "LICENSES/DEEPSEEK-MODEL-LICENSE.txt"):
+              assert any(n.endswith(f"/licenses/{req}") for n in names), (
+                  f"Missing {req} in wheel: {sorted(n for n in names if 'license' in n.lower())}"
+              )
+          for line in (
+              "Name: nullspace-lora",
+              "Version: 1.0.0",
+              "License-Expression: MIT",
+              "Project-URL: Repository, https://github.com/hensmth/nullspace-lora",
+          ):
+              assert line in meta, f"Missing {line!r} in wheel METADATA"
+          with tarfile.open(sdists[0], "r:gz") as tf:
+              snames = tf.getnames()
+          assert any(n.endswith("/nullspace_lora/arm_f.py") for n in snames)
+          print("WHEEL_AND_SDIST_OK", whls[0].name, sdists[0].name)
+          PY
+          uv venv --python 3.12 /tmp/nsl-whl-venv
+          uv pip install --python /tmp/nsl-whl-venv/bin/python /tmp/nsl-dist/nullspace_lora-1.0.0-*.whl
+          (cd /tmp && /tmp/nsl-whl-venv/bin/nullspace-lora --help > /dev/null)
+          (cd /tmp && /tmp/nsl-whl-venv/bin/python -c "import sys; sys.modules['torch'] = None; import nullspace_lora; from nullspace_lora import compute_col_norm_projector_np; assert callable(compute_col_norm_projector_np); print('ZERO_TORCH_IMPORT_OK')")
+          uv build --wheel --out-dir /tmp/nsl-sdist-dist /tmp/nsl-dist/nullspace_lora-1.0.0.tar.gz
+          test -f /tmp/nsl-sdist-dist/nullspace_lora-1.0.0-py3-none-any.whl
+
+  unit-tests-and-nullspace-lora:
+    name: Zero-Skip CPU Unit Tests & Drop-In (${{ matrix.os }} py${{ matrix.python }})
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            python: "3.11"
+          - os: ubuntu-latest
+            python: "3.12"
+          - os: macos-15
+            python: "3.12"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ matrix.python }}
+          enable-cache: true
+          cache-dependency-glob: "pyproject.toml"
+      - name: Install dev + CPU-only PyTorch (zero CUDA wheels)
+        run: |
+          uv sync --extra dev
+          uv pip install --torch-backend=cpu "torch>=2.5.0"
+      - name: Run full non-Lean pytest with 0 skips enforced
+        run: |
+          uv run --no-sync pytest -v tests/ -m "not live_lean" --junitxml=/tmp/pytest-junit.xml
+          uv run --no-sync python - <<'PY'
+          import xml.etree.ElementTree as ET
+          root = ET.parse("/tmp/pytest-junit.xml").getroot()
+          suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
+          tests = sum(int(ts.attrib.get("tests", 0)) for ts in suites)
+          skipped = sum(int(ts.attrib.get("skipped", 0)) for ts in suites)
+          failures = sum(int(ts.attrib.get("failures", 0)) + int(ts.attrib.get("errors", 0)) for ts in suites)
+          print(f"JUNIT tests={tests} failures={failures} skipped={skipped}")
+          assert tests >= 46 and failures == 0 and skipped == 0
+          PY
+      - name: Run standalone NullSpace-LoRA PyTorch & MLX/NumPy smoke demos
+        run: |
+          uv run --no-sync python examples/pytorch_quickstart.py --smoke
+          uv run --no-sync python examples/mlx_quickstart.py --smoke
+      - name: Bare single-file arm_f.py drop-in check (torch + safetensors + numpy only)
+        run: |
+          rm -rf /tmp/nsl-dropin-venv /tmp/nsl-dropin
+          uv venv --python "${{ matrix.python }}" /tmp/nsl-dropin-venv
+          uv pip install --python /tmp/nsl-dropin-venv/bin/python --torch-backend=cpu "torch>=2.5.0"
+          uv pip install --python /tmp/nsl-dropin-venv/bin/python "safetensors>=0.4.5" "numpy>=1.26.4"
+          mkdir -p /tmp/nsl-dropin
+          cp nullspace_lora/arm_f.py /tmp/nsl-dropin/
+          PYTHONPATH=/tmp/nsl-dropin /tmp/nsl-dropin-venv/bin/python - <<'PY'
+          from pathlib import Path
+          import torch
+          import torch.nn as nn
+          import arm_f
+
+          class TinyLoRA(nn.Module):
+              def __init__(self):
+                  super().__init__()
+                  self.lora_A = nn.Linear(16, 16, bias=False)
+                  self.lora_B = nn.Linear(16, 16, bias=False)
+                  nn.init.zeros_(self.lora_B.weight)
+              def forward(self, x):
+                  return self.lora_B(self.lora_A(x))
+
+          torch.manual_seed(0)
+          m = TinyLoRA()
+          counts = arm_f.freeze_lora_a(m)
+          assert counts == {"frozen_lora_a": 1, "trainable_lora_b": 1}
+          a0_sha = arm_f.compute_lora_a_sha256(m)
+          assert len(a0_sha) == 64
+          p_z, meta = arm_f.compute_col_norm_nullspace_projector(torch.eye(16))
+          assert p_z.shape == (16, 16) and meta["null_dims"] >= 10
+          cache = Path("/tmp/nsl-dropin/pz.safetensors")
+          from safetensors.torch import save_file
+          save_file({"": p_z.contiguous()}, str(cache), metadata={"a0_sha256": a0_sha})
+          loaded = arm_f.load_arm_f_projectors(cache, expected_a0_sha256=a0_sha)
+          assert "" in loaded
+          loss = (m(torch.randn(4, 16)) - 1.0).pow(2).mean()
+          loss.backward()
+          gr = arm_f.project_lora_b_grads(m, loaded)
+          assert 0.0 < gr < 1.0, f"Expected non-trivial grad projection ratio, got {gr}"
+          with torch.no_grad():
+              m.lora_B.weight.add_(0.01)
+          ret = arm_f.project_lora_b_step(m, loaded)
+          assert 0.0 <= ret <= 1.0001
+          print("DROPIN_OK", tuple(p_z.shape), meta["null_dims"], gr, a0_sha[:12])
+          PY
+
+  results-audit:
+    name: Read-Only Audited Results & Data Decontam Verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: "pyproject.toml"
+      - name: Sync dev environment
+        run: uv sync --extra dev
+      - name: Verify committed results/ (phase-aware data decontam) & ensure clean tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          IS_PRIVATE="$(gh api "repos/${{ github.repository }}" --jq .private)"
+          if [ "$IS_PRIVATE" = "false" ]; then
+            NULLSPACE_LORA_SKIP_LEAN=1 NULLSPACE_LORA_SKIP_TESTS=1 bash scripts/reproduce.sh setup
+            uv run --no-sync python scripts/verify_results.py --results-dir results --require-data
+            rm -rf .arena_cache
+          elif gh release view v1.0.0 --repo "${{ github.repository }}" --json isDraft,assets \
+              --jq '(.isDraft == false) and ([.assets[].name] | index("nullspace-lora-data-v1.0.tar.gz") != null)' \
+              2>/dev/null | grep -qx true; then
+            mkdir -p /tmp/nsl-ci-data
+            gh release download v1.0.0 --repo "${{ github.repository }}" -p nullspace-lora-data-v1.0.tar.gz -D /tmp/nsl-ci-data --clobber
+            NULLSPACE_LORA_SKIP_LEAN=1 NULLSPACE_LORA_SKIP_TESTS=1 \
+              NULLSPACE_LORA_DATA_URL="/tmp/nsl-ci-data/nullspace-lora-data-v1.0.tar.gz" \
+              bash scripts/reproduce.sh setup
+            uv run --no-sync python scripts/verify_results.py --results-dir results --require-data
+            rm -rf .arena_cache /tmp/nsl-ci-data
+          else
+            echo "Private repo without published v1.0.0 data asset — running Tier-1 verification."
+            uv run --no-sync python scripts/verify_results.py --results-dir results
+          fi
+          test -z "$(git status --porcelain)"
+
+  live-lean-436:
+    name: Live Lean 4.36.0 REPL & 14 Holdout Wins Re-Verification
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: "pyproject.toml"
+      - name: Sync dev environment
+        run: uv sync --extra dev
+      - name: Reclaim runner disk space for Lean 4.36.0 + Mathlib cache
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost || true
+      - name: Cache Lean 4.36.0 toolchain & pinned Mathlib REPL
+        id: lean-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.elan
+            ~/nullspace_lora_lean/mathlib_pinned
+          key: lean436-${{ runner.os }}-${{ hashFiles('scripts/setup_lean.sh') }}
+      - name: Bootstrap Lean 4.36.0 + Mathlib 4 + REPL (on cache miss)
+        run: |
+          REPL_BIN="$HOME/nullspace_lora_lean/mathlib_pinned/.lake/packages/REPL/.lake/build/bin/repl"
+          if [ "${{ steps.lean-cache.outputs.cache-hit }}" != "true" ] || [ ! -x "$REPL_BIN" ]; then
+            bash scripts/setup_lean.sh "$HOME/nullspace_lora_lean/mathlib_pinned"
+            rm -rf "$HOME/.cache/mathlib"
+          else
+            echo "Lean 4.36.0 + Mathlib + REPL restored from Actions cache."
+          fi
+      - name: Run live Lean 4.36.0 pytest (0 skips) & re-verify all 14 Gen-1 holdout wins
+        run: |
+          export NULLSPACE_LORA_LEAN_DIR="$HOME/nullspace_lora_lean/mathlib_pinned"
+          uv run --no-sync pytest -v tests/ -m live_lean --junitxml=/tmp/live-lean-junit.xml
+          uv run --no-sync python - <<'PY'
+          import json
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          from nullspace_lora.verifier import LeanVerifierPool
+
+          root = ET.parse("/tmp/live-lean-junit.xml").getroot()
+          suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
+          tests = sum(int(ts.attrib.get("tests", 0)) for ts in suites)
+          skipped = sum(int(ts.attrib.get("skipped", 0)) for ts in suites)
+          failures = sum(int(ts.attrib.get("failures", 0)) + int(ts.attrib.get("errors", 0)) for ts in suites)
+          print(f"LIVE_LEAN_JUNIT tests={tests} failures={failures} skipped={skipped}")
+          assert tests >= 1 and failures == 0 and skipped == 0
+
+          lean_dir = Path.home() / "nullspace_lora_lean" / "mathlib_pinned"
+          wins = [
+              json.loads(ln)
+              for ln in Path("results/mlx_full_seed42/new_holdout_wins.jsonl").read_text("utf-8").splitlines()
+              if ln.strip()
+          ]
+          assert len(wins) == 14
+          with LeanVerifierPool(lean_dir, num_workers=1, timeout_sec=60.0) as pool:
+              assert pool._using_repl, "Expected active Lean 4.36.0 REPL pool (not subprocess fallback)"
+              for w in wins:
+                  vr = pool.verify_one(w["theorem_header"], f"```lean4\n{w['proof_body']}\n```")
+                  assert vr.passed and vr.infra_error is None, f"Win failed Lean re-verification: {w['id']} -> {vr.error} / {vr.infra_error}"
+                  assert sorted(set(vr.axioms)) == sorted(set(w["axioms"])), (
+                      f"Axiom mismatch on {w['id']}: {sorted(set(vr.axioms))} != {sorted(set(w['axioms']))}"
+                  )
+          print("ALL_14_HOLDOUT_WINS_LEAN436_VERIFIED_EXACT_AXIOMS")
+          PY

@@ -1,0 +1,39 @@
+{
+  "ok": true,
+  "work_dir": "results/mlx_full_seed42",
+  "git_sha": "95e5d2627f17933694f0e47caad2b9067065804d",
+  "config_sha256": "4e2075c5c1b77493f1fc3b78fe29c507ab275f6ba544b8ab59a73c56e88d2e12",
+  "clean_git": true,
+  "final_generation": 1,
+  "rounds_completed": 5,
+  "milestones_gate_passed": 1,
+  "ledger_rows": 6,
+  "provenance_checked": 439,
+  "provenance_ok": true,
+  "cumulative": {
+    "minif2f": {
+      "n10": 4,
+      "n01": 4,
+      "net": 0,
+      "n": 488,
+      "e": 0.583514,
+      "p1s": 0.636719
+    },
+    "pooled_ood": {
+      "n10": 10,
+      "n01": 0,
+      "net": 10,
+      "n": 472,
+      "e": 31.466699,
+      "p1s": 0.000977
+    },
+    "combined": {
+      "n10": 14,
+      "n01": 4,
+      "net": 10,
+      "e": 11.638371,
+      "p1s": 0.015442
+    }
+  },
+  "violations": []
+}

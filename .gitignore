@@ -1,0 +1,27 @@
+# Local runtime caches, training outputs, and Python artifacts
+.arena_cache/
+.arena_core_runs/
+.nullspace_lora_runs/
+.venv/
+uv.lock
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+*.log
+.env
+.env.*
+.DS_Store
+Thumbs.db
+*.tar.gz
+
+# Never commit multi-hundred-MB LoRA adapter weights or mutable audit scratch files
+gen_*_adapter/
+milestone_*_adapter/
+results/*/audit_report.json
+*.safetensors
+!results/*/arm_f_pz_gen0.safetensors

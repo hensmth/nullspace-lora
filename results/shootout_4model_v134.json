@@ -1,0 +1,331 @@
+{
+  "schema_version": "arena_core_shootout_v1.3.4",
+  "git_sha": "95e5d2627f17933694f0e47caad2b9067065804d",
+  "slice_note": "Apples-to-apples [:128] slice across all 4 models (minif2f[:128] has 17.2% mathd_* vs 53.3% in full 488; pooled_ood[:128] is ProofNet#[:128]).",
+  "models": {
+    "deepseek-ai/DeepSeek-Prover-V1.5-SFT (MLX)": {
+      "backend": "mlx_bf16_m5max",
+      "source_run": "results/mlx_full_seed42/gen_state.json",
+      "slice": "[:128]",
+      "minif2f": {
+        "passed": 31,
+        "total": 128,
+        "rate": 0.242188,
+        "syntax_clean_rate_full_suite": 0.997951
+      },
+      "pooled_ood": {
+        "passed": 15,
+        "total": 128,
+        "rate": 0.117188,
+        "suite": "proofnetsharp",
+        "syntax_clean_rate_full_suite": 0.980932
+      },
+      "hf_math500": {
+        "passed": 74,
+        "total": 128,
+        "rate": 0.578125
+      },
+      "minif2f_pass8": {
+        "n": 36,
+        "k": 8,
+        "pass_at_k": 0.361111,
+        "any_solved": 13,
+        "scope": "slice_128_intersection_n36"
+      },
+      "pooled_ood_pass8": {
+        "n": 34,
+        "k": 8,
+        "pass_at_k": 0.147059,
+        "any_solved": 5,
+        "scope": "slice_128_intersection_n34"
+      },
+      "minif2f_pass8_full": {
+        "n": 128,
+        "k": 8,
+        "pass_at_k": 0.570312,
+        "pass_at_1": 0.463867,
+        "any_solved": 73,
+        "scope": "full_eval_subset_n128"
+      },
+      "pooled_ood_pass8_full": {
+        "n": 101,
+        "k": 8,
+        "pass_at_k": 0.118812,
+        "pass_at_1": 0.071782,
+        "any_solved": 12,
+        "scope": "full_eval_subset_n101"
+      }
+    },
+    "deepseek-ai/DeepSeek-Prover-V1.5-SFT (CUDA)": {
+      "backend": "cuda_bf16_rtx5090",
+      "source_run": "results/cuda_dft_sft_seed42/gen_state.json",
+      "slice": "[:128]",
+      "minif2f": {
+        "passed": 30,
+        "total": 128,
+        "rate": 0.234375,
+        "syntax_clean_rate_full_suite": 0.991803
+      },
+      "pooled_ood": {
+        "passed": 17,
+        "total": 128,
+        "rate": 0.132812,
+        "suite": "proofnetsharp",
+        "syntax_clean_rate_full_suite": 0.989407
+      },
+      "hf_math500": {
+        "passed": 77,
+        "total": 128,
+        "rate": 0.601562
+      },
+      "minif2f_pass8": {
+        "n": 36,
+        "k": 8,
+        "pass_at_k": 0.333333,
+        "any_solved": 12,
+        "scope": "slice_128_intersection_n36"
+      },
+      "pooled_ood_pass8": {
+        "n": 34,
+        "k": 8,
+        "pass_at_k": 0.176471,
+        "any_solved": 6,
+        "scope": "slice_128_intersection_n34"
+      },
+      "minif2f_pass8_full": {
+        "n": 128,
+        "k": 8,
+        "pass_at_k": 0.554688,
+        "pass_at_1": 0.450195,
+        "any_solved": 71,
+        "scope": "full_eval_subset_n128"
+      },
+      "pooled_ood_pass8_full": {
+        "n": 101,
+        "k": 8,
+        "pass_at_k": 0.09901,
+        "pass_at_1": 0.074257,
+        "any_solved": 10,
+        "scope": "full_eval_subset_n101"
+      }
+    },
+    "deepseek-ai/DeepSeek-Prover-V1 (CUDA)": {
+      "backend": "cuda_bf16_rtx5090",
+      "slice": "[:128]",
+      "minif2f": {
+        "passed": 9,
+        "total": 128,
+        "rate": 0.070312,
+        "mean_tokens": 279.13,
+        "pass_mean_tokens": 176.56,
+        "truncation_rate": 0.117188,
+        "loop_count": 19,
+        "syntax_clean_rate": 0.28125,
+        "error_histogram": {
+          "forbidden_token:sorry": 51,
+          "empty_proof_body": 33,
+          "linarith failed to find a contradiction": 9,
+          "unterminated_block_comment": 7,
+          "unexpected token '#print'; expected ']'": 4,
+          "maximum recursion depth has been reached": 2,
+          "Tactic `apply` failed: could not unify the conclusion of `@Eq.re": 2,
+          "comment_only_proof": 2
+        },
+        "by_suite": {
+          "minif2f": {
+            "passed": 9,
+            "total": 128,
+            "rate": 0.070312
+          }
+        }
+      },
+      "pooled_ood": {
+        "passed": 2,
+        "total": 128,
+        "rate": 0.015625,
+        "mean_tokens": 81.57,
+        "pass_mean_tokens": 317.0,
+        "truncation_rate": 0.015625,
+        "loop_count": 3,
+        "syntax_clean_rate": 0.117188,
+        "error_histogram": {
+          "forbidden_token:sorry": 111,
+          "unsolved goals": 3,
+          "`simp` made no progress": 2,
+          "Tactic `assumption` failed": 1,
+          "expected token": 1,
+          "Type mismatch: After simplification, term": 1,
+          "Tactic `rewrite` failed: Did not find an occurrence of the patte": 1,
+          "Tactic `apply` failed: could not unify the conclusion of `@Eq.re": 1
+        },
+        "by_suite": {
+          "proofnetsharp": {
+            "passed": 2,
+            "total": 128,
+            "rate": 0.015625
+          }
+        }
+      },
+      "minif2f_pass8": {
+        "n": 36,
+        "k": 8,
+        "pass_at_k": 0.333333,
+        "pass_at_1": 0.131944,
+        "any_solved": 12
+      },
+      "pooled_ood_pass8": {
+        "n": 34,
+        "k": 8,
+        "pass_at_k": 0.058824,
+        "pass_at_1": 0.007353,
+        "any_solved": 2
+      },
+      "hf_math500": {
+        "passed": 42,
+        "total": 128,
+        "rate": 0.328125,
+        "wilson_lcb_95": 0.25283
+      },
+      "elapsed_sec": 520.7
+    },
+    "deepseek-ai/DeepSeek-Prover-V1.5-Base (MLX)": {
+      "backend": "mlx_bf16_m5max",
+      "slice": "[:128]",
+      "minif2f": {
+        "passed": 0,
+        "total": 128,
+        "rate": 0.0,
+        "mean_tokens": 4.0,
+        "pass_mean_tokens": 0.0,
+        "truncation_rate": 0.0,
+        "loop_count": 0,
+        "syntax_clean_rate": 0.0,
+        "error_histogram": {
+          "forbidden_token:sorry": 128
+        },
+        "by_suite": {
+          "minif2f": {
+            "passed": 0,
+            "total": 128,
+            "rate": 0.0
+          }
+        }
+      },
+      "pooled_ood": {
+        "passed": 0,
+        "total": 128,
+        "rate": 0.0,
+        "mean_tokens": 4.0,
+        "pass_mean_tokens": 0.0,
+        "truncation_rate": 0.0,
+        "loop_count": 0,
+        "syntax_clean_rate": 0.0,
+        "error_histogram": {
+          "forbidden_token:sorry": 128
+        },
+        "by_suite": {
+          "proofnetsharp": {
+            "passed": 0,
+            "total": 128,
+            "rate": 0.0
+          }
+        }
+      },
+      "minif2f_pass8": {
+        "n": 36,
+        "k": 8,
+        "pass_at_k": 0.055556,
+        "pass_at_1": 0.010417,
+        "any_solved": 2
+      },
+      "pooled_ood_pass8": {
+        "n": 34,
+        "k": 8,
+        "pass_at_k": 0.0,
+        "pass_at_1": 0.0,
+        "any_solved": 0
+      },
+      "hf_math500": {
+        "passed": 19,
+        "total": 128,
+        "rate": 0.148438,
+        "wilson_lcb_95": 0.097135
+      },
+      "elapsed_sec": 259.5
+    },
+    "Qwen/Qwen3-4B (MLX)": {
+      "backend": "mlx_bf16_m5max",
+      "slice": "[:128]",
+      "minif2f": {
+        "passed": 0,
+        "total": 128,
+        "rate": 0.0,
+        "mean_tokens": 57.68,
+        "pass_mean_tokens": 0.0,
+        "truncation_rate": 0.03125,
+        "loop_count": 4,
+        "syntax_clean_rate": 0.015625,
+        "error_histogram": {
+          "forbidden_token:sorry": 117,
+          "comment_only_proof": 7,
+          "unexpected token '²'; expected ')', ',' or ':'": 1,
+          "Tactic `rewrite` failed: Did not find an occurrence of the patte": 1,
+          "unsolved goals": 1,
+          "unknown tactic": 1
+        },
+        "by_suite": {
+          "minif2f": {
+            "passed": 0,
+            "total": 128,
+            "rate": 0.0
+          }
+        }
+      },
+      "pooled_ood": {
+        "passed": 0,
+        "total": 128,
+        "rate": 0.0,
+        "mean_tokens": 28.54,
+        "pass_mean_tokens": 0.0,
+        "truncation_rate": 0.015625,
+        "loop_count": 2,
+        "syntax_clean_rate": 0.015625,
+        "error_histogram": {
+          "forbidden_token:sorry": 124,
+          "Unknown identifier `hSylow`": 1,
+          "empty_proof_body": 1,
+          "comment_only_proof": 1,
+          "Invalid projection: Cannot project a value of non-propositional ": 1
+        },
+        "by_suite": {
+          "proofnetsharp": {
+            "passed": 0,
+            "total": 128,
+            "rate": 0.0
+          }
+        }
+      },
+      "minif2f_pass8": {
+        "n": 36,
+        "k": 8,
+        "pass_at_k": 0.0,
+        "pass_at_1": 0.0,
+        "any_solved": 0
+      },
+      "pooled_ood_pass8": {
+        "n": 34,
+        "k": 8,
+        "pass_at_k": 0.0,
+        "pass_at_1": 0.0,
+        "any_solved": 0
+      },
+      "hf_math500": {
+        "passed": 95,
+        "total": 128,
+        "rate": 0.742188,
+        "wilson_lcb_95": 0.660131
+      },
+      "elapsed_sec": 1919.0
+    }
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "ok": true,
+  "work_dir": "results/cuda_dft_sft_seed42",
+  "git_sha": "95e5d2627f17933694f0e47caad2b9067065804d",
+  "config_sha256": "94e6aa88edde7720b9c51457632fb294d911d1af538b787922074a550332255f",
+  "clean_git": true,
+  "final_generation": 0,
+  "rounds_completed": 5,
+  "milestones_gate_passed": 0,
+  "ledger_rows": 6,
+  "provenance_checked": 450,
+  "provenance_ok": true,
+  "cumulative": {
+    "minif2f": {
+      "n10": 0,
+      "n01": 0,
+      "net": 0,
+      "n": 488,
+      "e": 1.0,
+      "p1s": 1.0
+    },
+    "pooled_ood": {
+      "n10": 0,
+      "n01": 0,
+      "net": 0,
+      "n": 472,
+      "e": 1.0,
+      "p1s": 1.0
+    },
+    "combined": {
+      "n10": 0,
+      "n01": 0,
+      "net": 0,
+      "e": 1.0,
+      "p1s": 1.0
+    }
+  },
+  "violations": []
+}

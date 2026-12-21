@@ -1,0 +1,175 @@
+NullSpace-LoRA Third-Party Notices & Attributions
+=================================================
+
+The NullSpace-LoRA source code in this repository (`nullspace_lora/`, `examples/`,
+`scripts/`, `tests/`) is licensed under the MIT License (see `LICENSE`).
+Full license texts for Apache-2.0 and the DeepSeek Model License (including
+Attachment A Use Restrictions) are bundled under `LICENSES/`. Pretrained model
+weights, optional LoRA adapter release assets, formal verification toolchains,
+statement-only seed corpora, natural-language retention anchors, and read-only
+evaluation benchmarks remain governed by their respective upstream licenses
+listed below.
+
+-------------------------------------------------------------------------------
+1. Pretrained Models Evaluated / Adapted
+-------------------------------------------------------------------------------
+
+- deepseek-ai/DeepSeek-Prover-V1.5-SFT (primary base model; rev e9a6e6fb)
+  License: DeepSeek Model License (see `LICENSES/DEEPSEEK-MODEL-LICENSE.txt`)
+  URL: https://huggingface.co/deepseek-ai/DeepSeek-Prover-V1.5-SFT
+
+- deepseek-ai/DeepSeek-Prover-V1.5-Base (4-model shootout baseline)
+  License: DeepSeek Model License (see `LICENSES/DEEPSEEK-MODEL-LICENSE.txt`)
+  URL: https://huggingface.co/deepseek-ai/DeepSeek-Prover-V1.5-Base
+
+- deepseek-ai/DeepSeek-Prover-V1 (4-model shootout baseline)
+  License: DeepSeek Model License (see `LICENSES/DEEPSEEK-MODEL-LICENSE.txt`)
+  URL: https://huggingface.co/deepseek-ai/DeepSeek-Prover-V1
+
+- deepseek-ai/DeepSeek-Prover-V2-7B (supporting 4-bit NF4 OOD-tax diagnostic)
+  License: DeepSeek Model License (see `LICENSES/DEEPSEEK-MODEL-LICENSE.txt`)
+  URL: https://huggingface.co/deepseek-ai/DeepSeek-Prover-V2-7B
+
+- Qwen/Qwen3-4B (4-model shootout baseline)
+  License: Apache-2.0 (see `LICENSES/APACHE-2.0.txt`)
+  URL: https://huggingface.co/Qwen/Qwen3-4B
+
+- Qwen/Qwen2.5-7B-Instruct (prior SFT NullSpace-LoRA / Arm-F ablation, consistent with main results)
+  License: Apache-2.0 (see `LICENSES/APACHE-2.0.txt`)
+  URL: https://huggingface.co/Qwen/Qwen2.5-7B-Instruct
+
+DeepSeek Model License Attachment A Flow-Down Notice:
+All LoRA adapters, derivative weights, and outputs derived from DeepSeek
+pretrained models are subject to the DeepSeek Model License, including the
+mandatory Use Restrictions in Attachment A of `LICENSES/DEEPSEEK-MODEL-LICENSE.txt`,
+which must be preserved in any downstream redistribution.
+
+-------------------------------------------------------------------------------
+2. Formal Verification Stack (Pinned Toolchain)
+-------------------------------------------------------------------------------
+
+- Lean 4 (`leanprover/lean4`, pinned `v4.36.0`)
+  License: Apache-2.0 (`LICENSES/APACHE-2.0.txt`)
+  URL: https://github.com/leanprover/lean4
+
+- Mathlib 4 (`leanprover-community/mathlib4`, pinned `v4.36.0`)
+  License: Apache-2.0 (`LICENSES/APACHE-2.0.txt`)
+  URL: https://github.com/leanprover-community/mathlib4
+
+- Lean 4 REPL (`leanprover-community/repl`, pinned `v4.36.0`)
+  License: Apache-2.0 (`LICENSES/APACHE-2.0.txt`)
+  URL: https://github.com/leanprover-community/repl
+
+-------------------------------------------------------------------------------
+3. Teacher-Free Statement-Only Seed Datasets (`arena_seed_v1.jsonl`)
+-------------------------------------------------------------------------------
+
+Invariant: `seed_proof_bytes == 0`. Target theorem proof bodies are stripped
+prior to serialization; only Lean 4.36.0-elaborating theorem headers (4,728
+statements total, decontaminated against 55 indexed holdout suites / 85,352
+rows) are retained.
+Transparency note: 6 of 4,728 (0.13%) NuminaMath-LEAN headers retain short
+auxiliary helper declarations required in the file preamble for the target
+theorem statement itself to elaborate; zero target theorem proofs are included.
+
+- NuminaMath-LEAN (`numina-human-complete-lean-ground-truth`, 1,799 statements)
+  License: Apache-2.0 (`LICENSES/APACHE-2.0.txt`)
+  URL: https://huggingface.co/datasets/AI-MO/NuminaMath-LEAN
+
+- InternLM Lean-Workbook (`internlm-lean-workbook`, 946 statements)
+  License: Apache-2.0 (`LICENSES/APACHE-2.0.txt`)
+  URL: https://huggingface.co/datasets/internlm/Lean-Workbook
+
+- Herald (`frenzymath-herald-lean4`, 1,200 statements)
+  License: Apache-2.0 (`LICENSES/APACHE-2.0.txt`)
+  URL: https://huggingface.co/datasets/FrenzyMath/Herald_statements
+
+- Compfiles (`compfiles-regional-divisibility-proofs`, 575 statements)
+  License: Apache-2.0 (`LICENSES/APACHE-2.0.txt`)
+  URL: https://github.com/dwrensha/compfiles
+
+- Mathematics in Lean (`mil-human-exercises`, 157 statements)
+  License: Apache-2.0 (`LICENSES/APACHE-2.0.txt`)
+  URL: https://github.com/leanprover-community/mathematics_in_lean
+
+- IMOSL (`imosl-sanjaya-shortlist-generalizations`, 51 statements)
+  License: Apache-2.0 (`LICENSES/APACHE-2.0.txt`)
+  URL: https://github.com/mortarsanjaya/IMOSLLean4
+
+-------------------------------------------------------------------------------
+4. Pure-NL Retention Anchors (`pure_nl_anchors_v1.jsonl`)
+-------------------------------------------------------------------------------
+
+Contains 128 natural-language math problem statements with zero solutions or
+external teacher traces: `[0:64]` calibrates the `gen-0` NullSpace-LoRA (`Arm-F`)
+null-space projector `P_z`, and `[64:128]` serves as the disjoint held-out monitor
+for continuous `anchor_kl_vs_gen0` and `anchor_nll_delta`.
+
+- NuminaMath-1.5 (`project-numina-math-1-5`, problem statements only, 128 items)
+  License: Apache-2.0 (`LICENSES/APACHE-2.0.txt`)
+  URL: https://huggingface.co/datasets/AI-MO/NuminaMath-1.5
+
+-------------------------------------------------------------------------------
+5. Read-Only Evaluation Benchmarks & Probe Sets
+-------------------------------------------------------------------------------
+
+Strictly excluded from training and seed mining via exact structural hash and
+13-gram shingle decontamination across 55 indexed holdout suites; evaluated
+read-only at pre-registered milestones (`gen-0`, `M0..M4`).
+
+- MiniF2F (488 formal theorems)
+  License: MIT / Apache-2.0 (`LICENSES/APACHE-2.0.txt`)
+  URL: https://github.com/facebookresearch/miniF2F
+  Lean 4 Port: https://github.com/yangky11/miniF2F-lean4
+
+- ProofNet# (332 Lean-4.36.0-verified undergraduate theorems)
+  License: MIT
+  URL: https://huggingface.co/datasets/PAug/ProofNetSharp
+
+- FATE-M (140 Lean-4.36.0-verified abstract algebra theorems)
+  License: MIT
+  URL: https://github.com/frenzymath/FATE
+
+- FIMO / FIMO-Easy (123 Lean-4.36.0-verified theorems; start vs. final report)
+  License: MIT (curation & harness: https://github.com/liuchengwucn/discover-and-prove)
+           and Apache-2.0 (upstream FIMO statements: https://github.com/liuchengwucn/FIMO)
+
+- HF-MATH500 (500 natural-language math retention problems)
+  License: MIT
+  URL: https://huggingface.co/datasets/HuggingFaceH4/MATH-500
+
+- Python Standard Library Module Docstrings (64 non-math prose excerpts used
+  read-only in `results/cross_dist_probe_v134.json` via `scripts/run_cross_dist_probe.py`)
+  License: PSF-2.0
+  URL: https://docs.python.org/3/license.html
+
+-------------------------------------------------------------------------------
+6. Apache-2.0 Section 4(b) Modification Statement & Upstream Takedown Notice
+-------------------------------------------------------------------------------
+
+Per Apache License 2.0 Section 4(b), the statement-only bundles distributed in
+`nullspace-lora-data-v1.0.tar.gz` (originally archived as `arena-core-data-v1.3.tar.gz`,
+bit-identical SHA-256 `d242dd59bb962975b091e7ba66c435b826f2c7b62475f93346e41ae678f168c5`)
+were modified from the upstream sources above as follows: (1) all target theorem
+proof bodies and NL solution traces were stripped (`seed_proof_bytes == 0`);
+(2) statements were normalized for Lean 4.36.0 + Mathlib 4 elaboration under
+`set_option autoImplicit false` (including explicit `{X : Type*}` binder injection
+on Herald statements and scoped notation imports on holdouts); (3) all seed rows
+were filtered via structural hash + 13-gram shingle decontamination against the
+55-suite holdout index; and (4) records were serialized into deterministic JSON /
+JSONL manifests pinned by `nullspace_lora/SHA256SUMS.txt`.
+
+Upstream Rights & Takedown Contact:
+If you are a rights holder for any upstream dataset or benchmark item and
+believe attribution is incomplete or an excerpt should be removed from a
+release bundle, please open an issue on this repository and we will promptly
+update or remove the affected entries.
+
+-------------------------------------------------------------------------------
+7. Core Open-Source Runtime Dependencies
+-------------------------------------------------------------------------------
+
+NullSpace-LoRA relies on open-source scientific and ML libraries including PyTorch,
+Hugging Face Transformers, PEFT, Accelerate, vLLM, Safetensors, SymPy, NumPy,
+PyYAML, and (on Apple Silicon) Apple MLX / MLX-LM. Each dependency is governed
+by its own upstream open-source license.

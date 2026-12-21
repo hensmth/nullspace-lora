@@ -1,0 +1,93 @@
+[build-system]
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
+
+[project]
+name = "nullspace-lora"
+version = "1.0.0"
+description = "179-LOC drop-in LoRA null-space KL-drift limiter (PyTorch/PEFT & Apple MLX), validated in a <4K-LOC Lean 4.36 RLVR harness."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE", "NOTICE", "LICENSES/*.txt"]
+authors = [{ name = "NullSpace-LoRA Contributors" }]
+keywords = ["lora", "null-space-projection", "kl-drift", "continual-learning", "pytorch", "mlx", "lean4", "rlvr"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+    "numpy>=1.26.4",
+    "pyyaml>=6.0.2",
+    "safetensors>=0.4.5",
+]
+
+[project.urls]
+Homepage = "https://github.com/hensmth/nullspace-lora"
+Repository = "https://github.com/hensmth/nullspace-lora"
+Issues = "https://github.com/hensmth/nullspace-lora/issues"
+
+[project.optional-dependencies]
+torch = [
+    "torch>=2.5.0",
+]
+peft = [
+    "torch>=2.5.0",
+    "transformers>=4.56.0",
+    "peft>=0.14.0",
+    "accelerate>=1.2.0",
+]
+mlx = [
+    "mlx>=0.32.5; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "mlx-lm>=0.32.0; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "huggingface-hub>=0.28.0",
+    "sympy>=1.13.0",
+]
+cuda = [
+    "torch>=2.5.0",
+    "transformers>=4.48.0",
+    "peft>=0.14.0",
+    "accelerate>=1.2.0",
+    "vllm>=0.7.0",
+    "huggingface-hub>=0.28.0",
+    "sympy>=1.13.0",
+]
+dev = [
+    "pytest>=8.3.0",
+    "ruff>=0.9.0",
+    "sympy>=1.13.0",
+]
+
+[project.scripts]
+nullspace-lora = "nullspace_lora.loop:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["nullspace_lora"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 108
+src = ["nullspace_lora", "tests", "examples", "scripts"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["B008", "E501"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["nullspace_lora"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra"
+markers = [
+    "live_lean: requires local Lean 4.36.0 + Mathlib 4 + built REPL binary",
+    "gpu: requires a native BF16 CUDA GPU runtime",
+]
