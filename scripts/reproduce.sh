@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# End-to-end clone-and-run reproduction script for NullSpace-LoRA v1.0.0 (frozen engine 95e5d26).
+# End-to-end clone-and-run reproduction script for NullSpace-LoRA v1.1.0 (frozen engine 95e5d26).
 # Usage:
 #   bash scripts/reproduce.sh [setup|shootout|full|ablations|audit|all]
 #
@@ -403,7 +403,7 @@ run_full_matrix() {
   local s out_dir
   for s in $SEEDS; do
     out_dir="$WORK_ROOT/v1_0_full_seed${s}"
-    echo "[reproduce] Launching NullSpace-LoRA v1.0.0 (frozen engine 95e5d26) full run (seed=$s, milestones=$MAX_ROUNDS, config=$CONFIG) -> $out_dir"
+    echo "[reproduce] Launching NullSpace-LoRA v1.1.0 (frozen engine 95e5d26) full run (seed=$s, milestones=$MAX_ROUNDS, config=$CONFIG) -> $out_dir"
     "${PY_CMD[@]}" -m nullspace_lora run \
       --config "$CONFIG" \
       --lean-project-dir "$LEAN_DIR" \
@@ -420,7 +420,7 @@ run_ablations() {
   local abl out_dir
   for abl in no_arm_f dft_sft; do
     out_dir="$WORK_ROOT/v1_0_${abl}_seed42"
-    echo "[reproduce] Launching NullSpace-LoRA v1.0.0 (frozen engine 95e5d26) ablation ($abl, seed=42, milestones=$MAX_ROUNDS, config=$CONFIG) -> $out_dir"
+    echo "[reproduce] Launching NullSpace-LoRA v1.1.0 (frozen engine 95e5d26) ablation ($abl, seed=42, milestones=$MAX_ROUNDS, config=$CONFIG) -> $out_dir"
     "${PY_CMD[@]}" -m nullspace_lora run \
       --config "$CONFIG" \
       --lean-project-dir "$LEAN_DIR" \

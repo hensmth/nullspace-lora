@@ -2,6 +2,8 @@
 .arena_cache/
 .arena_core_runs/
 .nullspace_lora_runs/
+.sft_bench_cache/
+launch_assets/
 .venv/
 uv.lock
 __pycache__/

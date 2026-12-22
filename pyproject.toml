@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "nullspace-lora"
-version = "1.0.0"
+version = "1.1.0"
 description = "179-LOC drop-in LoRA null-space KL-drift limiter (PyTorch/PEFT & Apple MLX), validated in a <4K-LOC Lean 4.36 RLVR harness."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -52,12 +52,20 @@ mlx = [
 ]
 cuda = [
     "torch>=2.5.0",
-    "transformers>=4.48.0",
+    "transformers>=4.56.0",
     "peft>=0.14.0",
     "accelerate>=1.2.0",
     "vllm>=0.7.0",
     "huggingface-hub>=0.28.0",
     "sympy>=1.13.0",
+]
+bench = [
+    "torch>=2.5.0",
+    "transformers>=4.56.0",
+    "peft>=0.14.0",
+    "accelerate>=1.2.0",
+    "datasets>=3.0.0",
+    "huggingface-hub>=0.28.0",
 ]
 dev = [
     "pytest>=8.3.0",
@@ -74,7 +82,7 @@ packages = ["nullspace_lora"]
 [tool.ruff]
 target-version = "py311"
 line-length = 108
-src = ["nullspace_lora", "tests", "examples", "scripts"]
+src = ["nullspace_lora", "tests", "examples", "scripts", "benchmarks"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]

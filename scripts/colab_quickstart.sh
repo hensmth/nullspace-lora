@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Turnkey Google Colab A100 (40-80 GB) / L4 (24 GB) dense-BF16 bootstrap, run, backup & audit for NullSpace-LoRA v1.0.0 (frozen engine 95e5d26).
+# Turnkey Google Colab A100 (40-80 GB) / L4 (24 GB) dense-BF16 bootstrap, run, backup & audit for NullSpace-LoRA v1.1.0 (frozen engine 95e5d26).
 # NOTE: Colab T4 (14.56 GB, Turing SM75) lacks native BF16 and is refused by the fail-closed guard.
 #
 # Usage:
@@ -566,7 +566,7 @@ if [[ "$ALLOW_DIRTY" == "1" ]]; then
   RUN_ARGS+=(--allow-dirty)
 fi
 
-echo "[colab-quickstart] Launching NullSpace-LoRA v1.0.0 (frozen engine 95e5d26; ablation=$ABLATION, seed=$SEED, milestones=$MAX_ROUNDS, workers=$LEAN_WORKERS) -> $WORK_DIR"
+echo "[colab-quickstart] Launching NullSpace-LoRA v1.1.0 (frozen engine 95e5d26; ablation=$ABLATION, seed=$SEED, milestones=$MAX_ROUNDS, workers=$LEAN_WORKERS) -> $WORK_DIR"
 "${PY_CMD[@]}" "${RUN_ARGS[@]}"
 
 echo "[colab-quickstart] Running cryptographic + statistical audit -> $WORK_DIR/audit_report.json"

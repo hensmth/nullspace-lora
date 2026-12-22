@@ -32,8 +32,13 @@ jobs:
       - name: Sync dev environment
         run: uv sync --extra dev
       - name: Ruff lint
-        run: uv run --no-sync ruff check nullspace_lora tests examples scripts
-      - name: Verify deterministic hero SVG
+        run: uv run --no-sync ruff check nullspace_lora tests examples scripts benchmarks
+      - name: Zero-torch benchmark CLI --help checks (Exp 2, Exp A, Exp B)
+        run: |
+          uv run --no-sync python benchmarks/sft_multiseed.py --help > /dev/null
+          uv run --no-sync python benchmarks/baselines_sft.py --help > /dev/null
+          uv run --no-sync python benchmarks/continual_4task.py --help > /dev/null
+      - name: Verify all 4 deterministic SVGs
         run: uv run --no-sync python scripts/generate_hero_chart.py --check
       - name: Bash syntax & --help safety check
         run: |
@@ -52,16 +57,19 @@ jobs:
       - name: Build wheel + sdist, verify PEP 639 licenses/METADATA, zero-torch core install & sdist roundtrip
         run: |
           rm -rf /tmp/nsl-dist /tmp/nsl-sdist-dist /tmp/nsl-whl-venv
+          VER="$(uv run --no-sync python -c "import tomllib; from pathlib import Path; print(tomllib.loads(Path('pyproject.toml').read_text('utf-8'))['project']['version'])")"
           uv build --wheel --sdist --out-dir /tmp/nsl-dist
-          uv run --no-sync python - <<'PY'
+          VER="$VER" uv run --no-sync python - <<'PY'
+          import os
           import tarfile
           import zipfile
           from pathlib import Path
 
-          whls = list(Path("/tmp/nsl-dist").glob("nullspace_lora-1.0.0-*.whl"))
-          sdists = list(Path("/tmp/nsl-dist").glob("nullspace_lora-1.0.0.tar.gz"))
-          assert len(whls) == 1, f"Expected single 1.0.0 wheel, got {whls}"
-          assert len(sdists) == 1, f"Expected single 1.0.0 sdist, got {sdists}"
+          ver = os.environ["VER"]
+          whls = list(Path("/tmp/nsl-dist").glob(f"nullspace_lora-{ver}-*.whl"))
+          sdists = list(Path("/tmp/nsl-dist").glob(f"nullspace_lora-{ver}.tar.gz"))
+          assert len(whls) == 1, f"Expected single {ver} wheel, got {whls}"
+          assert len(sdists) == 1, f"Expected single {ver} sdist, got {sdists}"
           with zipfile.ZipFile(whls[0]) as zf:
               names = set(zf.namelist())
               meta_name = next(n for n in names if n.endswith(".dist-info/METADATA"))
@@ -69,14 +77,17 @@ jobs:
           tops = {n.split("/")[0] for n in names if "/" in n and not n.split("/")[0].endswith(".dist-info")}
           assert tops == {"nullspace_lora"}, f"Unexpected wheel top-level dirs: {tops}"
           assert not any(n.endswith(".pyc") for n in names), "Found .pyc inside wheel"
-          assert not any("arena_core" in n or n.startswith("results/") for n in names), "Unexpected files in wheel"
+          assert not any("arena_core" in n or n.startswith(("results/", "benchmarks/")) for n in names), "Unexpected files in wheel"
+          lic_files = sorted(n for n in names if ".dist-info/licenses/" in n)
+          assert len(lic_files) == 4, f"Expected exactly 4 pure-MIT/notice license files in wheel, got {lic_files}"
+          assert not any("ODC-BY" in n.upper() for n in lic_files), f"Unexpected ODC-BY license file in wheel: {lic_files}"
           for req in ("LICENSE", "NOTICE", "LICENSES/APACHE-2.0.txt", "LICENSES/DEEPSEEK-MODEL-LICENSE.txt"):
               assert any(n.endswith(f"/licenses/{req}") for n in names), (
-                  f"Missing {req} in wheel: {sorted(n for n in names if 'license' in n.lower())}"
+                  f"Missing {req} in wheel: {lic_files}"
               )
           for line in (
               "Name: nullspace-lora",
-              "Version: 1.0.0",
+              f"Version: {ver}",
               "License-Expression: MIT",
               "Project-URL: Repository, https://github.com/hensmth/nullspace-lora",
           ):
@@ -84,14 +95,15 @@ jobs:
           with tarfile.open(sdists[0], "r:gz") as tf:
               snames = tf.getnames()
           assert any(n.endswith("/nullspace_lora/arm_f.py") for n in snames)
+          assert not any(".sft_bench_cache" in n or "launch_assets" in n or "__pycache__" in n or n.endswith((".png", ".pyc")) for n in snames), "Found cache/PNG/pyc inside sdist!"
           print("WHEEL_AND_SDIST_OK", whls[0].name, sdists[0].name)
           PY
           uv venv --python 3.12 /tmp/nsl-whl-venv
-          uv pip install --python /tmp/nsl-whl-venv/bin/python /tmp/nsl-dist/nullspace_lora-1.0.0-*.whl
+          uv pip install --python /tmp/nsl-whl-venv/bin/python "/tmp/nsl-dist/nullspace_lora-${VER}-"*.whl
           (cd /tmp && /tmp/nsl-whl-venv/bin/nullspace-lora --help > /dev/null)
           (cd /tmp && /tmp/nsl-whl-venv/bin/python -c "import sys; sys.modules['torch'] = None; import nullspace_lora; from nullspace_lora import compute_col_norm_projector_np; assert callable(compute_col_norm_projector_np); print('ZERO_TORCH_IMPORT_OK')")
-          uv build --wheel --out-dir /tmp/nsl-sdist-dist /tmp/nsl-dist/nullspace_lora-1.0.0.tar.gz
-          test -f /tmp/nsl-sdist-dist/nullspace_lora-1.0.0-py3-none-any.whl
+          uv build --wheel --out-dir /tmp/nsl-sdist-dist "/tmp/nsl-dist/nullspace_lora-${VER}.tar.gz"
+          test -f "/tmp/nsl-sdist-dist/nullspace_lora-${VER}-py3-none-any.whl"
 
   unit-tests-and-nullspace-lora:
     name: Zero-Skip CPU Unit Tests & Drop-In (${{ matrix.os }} py${{ matrix.python }})
@@ -129,7 +141,7 @@ jobs:
           skipped = sum(int(ts.attrib.get("skipped", 0)) for ts in suites)
           failures = sum(int(ts.attrib.get("failures", 0)) + int(ts.attrib.get("errors", 0)) for ts in suites)
           print(f"JUNIT tests={tests} failures={failures} skipped={skipped}")
-          assert tests >= 46 and failures == 0 and skipped == 0
+          assert tests >= 53 and failures == 0 and skipped == 0
           PY
       - name: Run standalone NullSpace-LoRA PyTorch & MLX/NumPy smoke demos
         run: |

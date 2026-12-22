@@ -1,8 +1,8 @@
 NullSpace-LoRA Third-Party Notices & Attributions
 =================================================
 
-The NullSpace-LoRA source code in this repository (`nullspace_lora/`, `examples/`,
-`scripts/`, `tests/`) is licensed under the MIT License (see `LICENSE`).
+The NullSpace-LoRA source code in this repository (`nullspace_lora/`, `benchmarks/`,
+`examples/`, `scripts/`, `tests/`) is licensed under the MIT License (see `LICENSE`).
 Full license texts for Apache-2.0 and the DeepSeek Model License (including
 Attachment A Use Restrictions) are bundled under `LICENSES/`. Pretrained model
 weights, optional LoRA adapter release assets, formal verification toolchains,
@@ -34,7 +34,7 @@ listed below.
   License: Apache-2.0 (see `LICENSES/APACHE-2.0.txt`)
   URL: https://huggingface.co/Qwen/Qwen3-4B
 
-- Qwen/Qwen2.5-7B-Instruct (prior SFT NullSpace-LoRA / Arm-F ablation, consistent with main results)
+- Qwen/Qwen2.5-7B-Instruct (3-seed SQL SFT & Seed-42 LR-Pareto, external retention baselines, and 4-task continual chain benchmarks in `benchmarks/sft_multiseed.py`, `benchmarks/baselines_sft.py`, `benchmarks/continual_4task.py` and `results/{sft_multiseed,sft_baselines,continual_4task}_qwen25_7b.json`; pinned rev `a09a35458c702b33eeacc393d103063234e8bc28`)
   License: Apache-2.0 (see `LICENSES/APACHE-2.0.txt`)
   URL: https://huggingface.co/Qwen/Qwen2.5-7B-Instruct
 
@@ -139,9 +139,84 @@ read-only at pre-registered milestones (`gen-0`, `M0..M4`).
   URL: https://huggingface.co/datasets/HuggingFaceH4/MATH-500
 
 - Python Standard Library Module Docstrings (64 non-math prose excerpts used
-  read-only in `results/cross_dist_probe_v134.json` via `scripts/run_cross_dist_probe.py`)
+  read-only in `results/cross_dist_probe_v134.json`,
+  `results/cross_dist_probe_cuda_seed137.json`,
+  `results/sft_multiseed_qwen25_7b.json`,
+  `results/sft_baselines_qwen25_7b.json`, and
+  `results/continual_4task_qwen25_7b.json` via `scripts/run_cross_dist_probe.py`,
+  `benchmarks/sft_multiseed.py`, `benchmarks/baselines_sft.py`, and
+  `benchmarks/continual_4task.py`)
   License: PSF-2.0
   URL: https://docs.python.org/3/license.html
+
+-------------------------------------------------------------------------------
+5b. On-Demand SFT & Baseline Benchmark Datasets (`benchmarks/{sft_multiseed,baselines_sft}.py`, 0 Bytes Redistributed)
+-------------------------------------------------------------------------------
+
+The standalone 3-seed `Qwen/Qwen2.5-7B-Instruct` SFT, LR-Pareto, and external
+retention baseline benchmarks (`benchmarks/sft_multiseed.py`,
+`benchmarks/baselines_sft.py`, and shared retention splits reused by
+`benchmarks/continual_4task.py`) download the following five pinned upstream
+Hugging Face datasets on demand into `.sft_bench_cache/` (gitignored; zero
+upstream rows or text excerpts are redistributed in this repository or in its
+Python wheel/sdist packages):
+
+- FineWeb-Edu (`HuggingFaceFW/fineweb-edu`, config `sample-10BT`, split `train`,
+  pinned rev `87f09149ef4734204d70ed1d046ddc9ca3f2b8f9`; 192 prose anchors)
+  License: ODC-By-1.0 (https://opendatacommons.org/licenses/by/1-0/) subject to
+           Common Crawl Terms of Use (https://commoncrawl.org/terms-of-use)
+  URL: https://huggingface.co/datasets/HuggingFaceFW/fineweb-edu
+
+- Gretel Synthetic Text-to-SQL (`gretelai/synthetic_text_to_sql`, config
+  `default`, split `train/test`, pinned rev `740ab236e64503fba51be1101df7a1be83bf455d`)
+  License: Apache-2.0 (`LICENSES/APACHE-2.0.txt`)
+  URL: https://huggingface.co/datasets/gretelai/synthetic_text_to_sql
+
+- GSM8K (`openai/gsm8k`, config `main`, split `test`,
+  pinned rev `740312add88f781978c0658806c59bc2815b9866`)
+  License: MIT
+  URL: https://huggingface.co/datasets/openai/gsm8k
+
+- MMLU (`cais/mmlu`, config `all`, split `test/dev`,
+  pinned rev `c30699e8356da336a370243923dbaf21066bb9fe`)
+  License: MIT
+  URL: https://huggingface.co/datasets/cais/mmlu
+
+- TruthfulQA (`truthfulqa/truthful_qa`, config `multiple_choice`,
+  split `validation[:400]`, pinned rev `741b8276f2d1982aa3d5b832d3ee81ed3b896490`)
+  License: Apache-2.0 (`LICENSES/APACHE-2.0.txt`)
+  URL: https://huggingface.co/datasets/truthfulqa/truthful_qa
+
+-------------------------------------------------------------------------------
+5c. On-Demand Continual 4-Task Benchmark Datasets (`benchmarks/continual_4task.py`, 0 Bytes Redistributed)
+-------------------------------------------------------------------------------
+
+The 3-seed 4-task continual chain benchmark (`benchmarks/continual_4task.py`,
+reusing Gretel SQL and retention splits from Section 5b) downloads the following
+four additional pinned upstream Hugging Face datasets on demand into
+`.sft_bench_cache/` (gitignored; zero upstream rows or text excerpts are
+redistributed in this repository or in its Python wheel/sdist packages):
+
+- StarCoder2 Self-OSS-Instruct Python (`bigcode/self-oss-instruct-sc2-exec-filter-50k`,
+  split `train`, pinned rev `356bb069eee815daa6e23e9a282eeefe1490ad44`)
+  License: ODC-By-1.0 (https://opendatacommons.org/licenses/by/1-0/)
+  URL: https://huggingface.co/datasets/bigcode/self-oss-instruct-sc2-exec-filter-50k
+
+- MBPP+ (`evalplus/mbppplus`, split `test`, pinned rev `b2d74c91837c3f2a20c1299ae98133cbe7cfa077`)
+  License: Dual upstream attribution — Apache-2.0 (`LICENSES/APACHE-2.0.txt`) for
+           EvalPlus extended test harnesses and CC-BY-4.0
+           (https://creativecommons.org/licenses/by/4.0/) for upstream MBPP prompts/solutions
+  URL: https://huggingface.co/datasets/evalplus/mbppplus
+
+- Gretel PII Masking EN v1 (`gretelai/gretel-pii-masking-en-v1`, split `train/test`,
+  pinned rev `e06eb1499ca8d54470f085021cd8e54f9efac7fd`)
+  License: Apache-2.0 (`LICENSES/APACHE-2.0.txt`)
+  URL: https://huggingface.co/datasets/gretelai/gretel-pii-masking-en-v1
+
+- StrategyQA (`ChilleD/StrategyQA`, split `train/test`,
+  pinned rev `705562638fe1d8ca6bb98c66fc8f94d45fda8c83`; upstream `eladsegal/strategyqa`)
+  License: MIT
+  URL: https://huggingface.co/datasets/ChilleD/StrategyQA
 
 -------------------------------------------------------------------------------
 6. Apache-2.0 Section 4(b) Modification Statement & Upstream Takedown Notice
@@ -170,6 +245,6 @@ update or remove the affected entries.
 -------------------------------------------------------------------------------
 
 NullSpace-LoRA relies on open-source scientific and ML libraries including PyTorch,
-Hugging Face Transformers, PEFT, Accelerate, vLLM, Safetensors, SymPy, NumPy,
-PyYAML, and (on Apple Silicon) Apple MLX / MLX-LM. Each dependency is governed
-by its own upstream open-source license.
+Hugging Face Transformers, PEFT, Accelerate, Datasets (optional `[bench]` extra),
+vLLM, Safetensors, SymPy, NumPy, PyYAML, and (on Apple Silicon) Apple MLX / MLX-LM.
+Each dependency is governed by its own upstream open-source license.

@@ -7,6 +7,7 @@ import hashlib
 import json
 import math
 import os
+import random
 import shutil
 import statistics
 import sys
@@ -31,7 +32,19 @@ from nullspace_lora.verifier import (  # noqa: E402
 EXPECTED_GIT_SHA = "95e5d2627f17933694f0e47caad2b9067065804d"
 EXPECTED_ARM_F_SHA256 = "0d48ca8dbb751c2a257eaa3e11ba5319b890b9642a1136f0a6cb327937d8c674"
 EXPECTED_DATA_SUMS_SHA256 = "3618d5ab066b6385bb8c39914f0c90bf56ce0f2d76fc51641ccf0e4feee65725"
-RUN_SLUGS = ("mlx_full_seed42", "mlx_no_arm_f_seed42", "cuda_full_seed137", "cuda_dft_sft_seed42")
+RUN_SLUGS = (
+    "mlx_full_seed42",
+    "mlx_no_arm_f_seed42",
+    "cuda_full_seed137",
+    "cuda_no_arm_f_seed137",
+    "cuda_dft_sft_seed42",
+)
+CROSS_DIST_PROBES = (
+    ("cross_dist_probe_v134.json", "mlx", 42, "mlx_full_seed42", "mlx_no_arm_f_seed42"),
+    ("cross_dist_probe_cuda_seed137.json", "cuda", 137, "cuda_full_seed137", "cuda_no_arm_f_seed137"),
+)
+T_CRIT_1S_95_DF2 = 2.919985580355516
+T_CRIT_2S_95_DF2 = 4.302652729911275
 
 
 def invert_rename(raw: bytes) -> bytes:
@@ -66,6 +79,10 @@ def _load_strict_jsonl(path: Path) -> list[dict[str, Any]]:
     return rows
 
 
+def _is_hex64(val: Any) -> bool:
+    return isinstance(val, str) and len(val) == 64 and all(c in "0123456789abcdef" for c in val)
+
+
 def _verify_code_shas(repo_root: Path) -> tuple[int, int]:
     sums_p = repo_root / "CODE_SHA256SUMS.txt"
     checked = 0
@@ -81,7 +98,6 @@ def _verify_code_shas(repo_root: Path) -> tuple[int, int]:
         checked += 1
     assert checked == 13, f"Expected 13 frozen files in CODE_SHA256SUMS.txt, got {checked}"
 
-    # Verify exact raw 95e5d26 bit-identity on arm_f.py & SHA256SUMS.txt, plus 12/12 byte-bijection proof
     arm_f_got = hashlib.sha256((repo_root / "nullspace_lora" / "arm_f.py").read_bytes()).hexdigest()
     assert arm_f_got == EXPECTED_ARM_F_SHA256, f"arm_f.py raw 95e5d26 SHA mismatch: {arm_f_got}"
     sums_got = hashlib.sha256((repo_root / "nullspace_lora" / "SHA256SUMS.txt").read_bytes()).hexdigest()
@@ -95,7 +111,7 @@ def _verify_code_shas(repo_root: Path) -> tuple[int, int]:
             continue
         orig_sha, old_rel = ln.split()
         if old_rel == "arena_core/__init__.py":
-            continue  # PEP 562 lazy re-export wrapper (0 executable math)
+            continue
         new_rel = old_rel.replace("arena_core/", "nullspace_lora/", 1)
         inv_sha = hashlib.sha256(invert_rename((repo_root / new_rel).read_bytes())).hexdigest()
         assert inv_sha == orig_sha, f"95e5d26 byte-bijection mismatch on {new_rel}: {inv_sha} != {orig_sha}"
@@ -120,48 +136,549 @@ def _verify_data_cache_shas(repo_root: Path) -> dict[str, str]:
     return verified
 
 
-def _verify_cross_dist_probe(results_dir: Path) -> None:
-    p_path = results_dir / "cross_dist_probe_v134.json"
-    assert p_path.is_file(), f"Missing required {p_path}"
-    probe = _load_strict_json(p_path)
-    meta = probe.get("meta")
-    assert isinstance(meta, dict) and meta.get("git_sha") == EXPECTED_GIT_SHA
-    assert meta.get("backend") == "mlx" and int(meta.get("seed", -1)) == 42
-    full_st = _load_strict_json(results_dir / "mlx_full_seed42" / "gen_state.json")
-    noaf_st = _load_strict_json(results_dir / "mlx_no_arm_f_seed42" / "gen_state.json")
-    assert meta.get("full_m4_adapter_sha256") == full_st["training_adapter_sha256"]
-    assert meta.get("no_arm_f_m4_adapter_sha256") == noaf_st["training_adapter_sha256"]
-    assert isinstance(meta.get("python_version"), str) and meta["python_version"].startswith("3.")
-    psets = meta.get("probe_sets") or {}
-    assert len(psets.get("hf_math500_64", {}).get("text_sha256_prefix16") or []) == 64
-    assert len(psets.get("nonmath_stdlib_prose_64", {}).get("modules_used") or []) == 64
-    assert len(psets.get("nonmath_stdlib_prose_64", {}).get("text_sha256_prefix16") or []) == 64
+def _verify_cross_dist_probes(results_dir: Path) -> int:
+    verified = 0
+    math500_hashes_seen: list[list[str]] = []
+    for filename, exp_backend, exp_seed, full_slug, noaf_slug in CROSS_DIST_PROBES:
+        p_path = results_dir / filename
+        assert p_path.is_file(), f"Missing required {p_path}"
+        probe = _load_strict_json(p_path)
+        meta = probe.get("meta")
+        assert isinstance(meta, dict) and meta.get("git_sha") == EXPECTED_GIT_SHA
+        assert meta.get("backend") == exp_backend and int(meta.get("seed", -1)) == exp_seed
+        full_st = _load_strict_json(results_dir / full_slug / "gen_state.json")
+        noaf_st = _load_strict_json(results_dir / noaf_slug / "gen_state.json")
+        assert meta.get("full_m4_adapter_sha256") == full_st["training_adapter_sha256"]
+        assert meta.get("no_arm_f_m4_adapter_sha256") == noaf_st["training_adapter_sha256"]
+        assert isinstance(meta.get("python_version"), str) and meta["python_version"].startswith("3.")
+        psets = meta.get("probe_sets") or {}
+        m500_h = psets.get("hf_math500_64", {}).get("text_sha256_prefix16") or []
+        assert len(m500_h) == 64
+        math500_hashes_seen.append(m500_h)
+        assert len(psets.get("nonmath_stdlib_prose_64", {}).get("modules_used") or []) == 64
+        assert len(psets.get("nonmath_stdlib_prose_64", {}).get("text_sha256_prefix16") or []) == 64
 
-    for key in ("hf_math500_64", "nonmath_stdlib_prose_64"):
-        block = probe[key]
-        pf = [float(x) for x in block["full_per_item_kl"]]
-        pn = [float(x) for x in block["no_arm_f_per_item_kl"]]
-        n = int(block["n"])
-        assert n == 64 and len(pf) == 64 and len(pn) == 64
-        wins = sum(1 for a, b in zip(pf, pn, strict=True) if a < b)
-        assert wins == int(block["paired_wins_full_lt_noaf"]) == 64
-        f_kl = float(block["full"]["anchor_kl_vs_gen0"])
-        n_kl = float(block["no_arm_f"]["anchor_kl_vs_gen0"])
-        f_nll = float(block["full"]["anchor_nll_delta"])
-        n_nll = float(block["no_arm_f"]["anchor_nll_delta"])
-        assert abs(float(block["kl_ratio_noaf_over_full"]) - round(n_kl / f_kl, 4)) <= 1e-4
-        assert abs(float(block["kl_reduction_pct"]) - round(100.0 * (1.0 - f_kl / n_kl), 2)) <= 1e-2
-        assert abs(float(block["nll_delta_ratio"]) - round(n_nll / f_nll, 4)) <= 1e-4
-        ratios = [b / max(a, 1e-12) for a, b in zip(pf, pn, strict=True)]
-        assert abs(float(block["min_ratio"]) - round(min(ratios), 4)) <= 1e-4
-        assert abs(float(block["median_ratio"]) - round(float(statistics.median(ratios)), 4)) <= 1e-4
-        assert abs(float(block["max_ratio"]) - round(max(ratios), 4)) <= 1e-4
-        diffs = [b - a for a, b in zip(pf, pn, strict=True)]
-        mean_d = math.fsum(diffs) / n
-        sd_d = math.sqrt(math.fsum((d - mean_d) ** 2 for d in diffs) / (n - 1))
-        t_stat = mean_d / (sd_d / math.sqrt(n))
-        assert abs(float(block["paired_t"]) - round(t_stat, 4)) <= 1e-3
-        assert abs(float(block["within_run_sign_p_1s"]) - (0.5**64)) <= 1e-30
+        for key in ("hf_math500_64", "nonmath_stdlib_prose_64"):
+            block = probe[key]
+            pf = [float(x) for x in block["full_per_item_kl"]]
+            pn = [float(x) for x in block["no_arm_f_per_item_kl"]]
+            n = int(block["n"])
+            assert n == 64 and len(pf) == 64 and len(pn) == 64
+            wins = sum(1 for a, b in zip(pf, pn, strict=True) if a < b)
+            assert wins == int(block["paired_wins_full_lt_noaf"]) == 64
+            f_kl = float(block["full"]["anchor_kl_vs_gen0"])
+            n_kl = float(block["no_arm_f"]["anchor_kl_vs_gen0"])
+            f_nll = float(block["full"]["anchor_nll_delta"])
+            n_nll = float(block["no_arm_f"]["anchor_nll_delta"])
+            assert abs(float(block["kl_ratio_noaf_over_full"]) - round(n_kl / f_kl, 4)) <= 1e-4
+            assert abs(float(block["kl_reduction_pct"]) - round(100.0 * (1.0 - f_kl / n_kl), 2)) <= 1e-2
+            assert abs(float(block["nll_delta_ratio"]) - round(n_nll / f_nll, 4)) <= 1e-4
+            ratios = [b / max(a, 1e-12) for a, b in zip(pf, pn, strict=True)]
+            assert abs(float(block["min_ratio"]) - round(min(ratios), 4)) <= 1e-4
+            assert abs(float(block["median_ratio"]) - round(float(statistics.median(ratios)), 4)) <= 1e-4
+            assert abs(float(block["max_ratio"]) - round(max(ratios), 4)) <= 1e-4
+            diffs = [b - a for a, b in zip(pf, pn, strict=True)]
+            mean_d = math.fsum(diffs) / n
+            sd_d = math.sqrt(math.fsum((d - mean_d) ** 2 for d in diffs) / (n - 1))
+            t_stat = mean_d / (sd_d / math.sqrt(n))
+            assert abs(float(block["paired_t"]) - round(t_stat, 4)) <= 1e-3
+            assert abs(float(block["within_run_sign_p_1s"]) - math.ldexp(1.0, -64)) <= 1e-30
+        verified += 1
+    assert len(math500_hashes_seen) == 2 and math500_hashes_seen[0] == math500_hashes_seen[1], "Cross-dist probes hf_math500_64 item hashes differ!"
+    return verified
+
+
+def _paired_t_df2_stdlib(vals: list[float]) -> dict[str, Any]:
+    """Cancellation-free exact df=2 paired t-test: p_2s = 2 / (r * (r + |t|)), r = hypot(t, sqrt(2)), with exact sd==0 guard."""
+    n = len(vals)
+    assert n == 3
+    mean_v = math.fsum(vals) / n
+    sd_v = math.sqrt(math.fsum((x - mean_v) ** 2 for x in vals) / (n - 1))
+    se = sd_v / math.sqrt(n)
+    if se > 1e-15:
+        t_stat = mean_v / se
+        r = math.hypot(t_stat, math.sqrt(2.0))
+        p_2s = 2.0 / (r * (r + abs(t_stat)))
+        p_1s = (p_2s / 2.0) if t_stat > 0.0 else (1.0 - p_2s / 2.0)
+        pass_95 = bool(t_stat > T_CRIT_1S_95_DF2)
+    elif mean_v > 0.0:
+        t_stat, p_2s, p_1s, pass_95 = 1e9, 0.0, 0.0, True
+    elif mean_v < 0.0:
+        t_stat, p_2s, p_1s, pass_95 = -1e9, 0.0, 1.0, False
+    else:
+        t_stat, p_2s, p_1s, pass_95 = 0.0, 1.0, 0.5, False
+    return {
+        "mean": mean_v,
+        "sd": sd_v,
+        "se": se,
+        "t_stat": t_stat,
+        "p_1s": p_1s,
+        "p_2s": p_2s,
+        "ci95_2s": [mean_v - T_CRIT_2S_95_DF2 * se, mean_v + T_CRIT_2S_95_DF2 * se],
+        "lcb95_1s": mean_v - T_CRIT_1S_95_DF2 * se,
+        "pass_1s_95": pass_95,
+    }
+
+
+def _assert_t_match(got: dict[str, Any], rec: dict[str, Any], label: str) -> None:
+    for k in ("mean", "sd", "se", "t_stat", "p_1s", "p_2s", "lcb95_1s"):
+        assert abs(float(got[k]) - float(rec[k])) <= 1e-7 * max(1.0, abs(float(rec[k]))), f"{label}.{k}: {got[k]} != {rec[k]}"
+    for idx in (0, 1):
+        assert abs(float(got["ci95_2s"][idx]) - float(rec["ci95_2s"][idx])) <= 1e-7 * max(1.0, abs(float(rec["ci95_2s"][idx])))
+    assert bool(got["pass_1s_95"]) == bool(rec["pass_1s_95"]), f"{label}.pass_1s_95 mismatch"
+
+
+def _holm_bonferroni(pvals: dict[str, float]) -> dict[str, float]:
+    ordered = sorted(pvals.items(), key=lambda kv: kv[1])
+    m, adj, run = len(ordered), {}, 0.0
+    for idx, (k, p) in enumerate(ordered):
+        run = max(run, min(1.0, (m - idx) * p))
+        adj[k] = run
+    return adj
+
+
+def _wilcoxon_1s_stdlib(ref_vals: list[float], arm_vals: list[float]) -> float:
+    diffs = [r - a for r, a in zip(ref_vals, arm_vals, strict=True) if abs(r - a) > 1e-15]
+    n = len(diffs)
+    if n == 0:
+        return 1.0
+    indexed = sorted(((abs(d), i, d) for i, d in enumerate(diffs)), key=lambda x: x[0])
+    ranks, tie_corr, i = [0.0] * n, 0.0, 0
+    while i < n:
+        j = i + 1
+        while j < n and indexed[j][0] == indexed[i][0]:
+            j += 1
+        avg_r = 0.5 * (i + 1 + j)
+        for k in range(i, j):
+            ranks[k] = avg_r
+        if j - i > 1:
+            t = j - i
+            tie_corr += t * (t * t - 1)
+        i = j
+    w_pos = sum(ranks[k] for k in range(n) if indexed[k][2] > 0)
+    mu, var = n * (n + 1) / 4.0, (n * (n + 1) * (2 * n + 1) - 0.5 * tie_corr) / 24.0
+    return 1.0 if var <= 0.0 else 0.5 * math.erfc((w_pos - mu - 0.5) / math.sqrt(var) / math.sqrt(2.0))
+
+
+def _mcnemar_2s_p(a_bits: list[int], b_bits: list[int]) -> tuple[int, int, float]:
+    n10 = sum(1 for a, b in zip(a_bits, b_bits, strict=True) if a == 1 and b == 0)
+    n01 = sum(1 for a, b in zip(a_bits, b_bits, strict=True) if a == 0 and b == 1)
+    k = n10 + n01
+    p2 = 1.0 if k == 0 else min(1.0, math.ldexp(sum(math.comb(k, j) for j in range(0, min(n10, n01) + 1)), 1 - k))
+    return n10, n01, p2
+
+
+def _verify_sft_multiseed(results_dir: Path) -> dict[str, Any]:
+    """Pure-stdlib (<0.3s) lossless verification of results/sft_multiseed_qwen25_7b.json."""
+    p = results_dir / "sft_multiseed_qwen25_7b.json"
+    assert p.is_file(), f"Missing required {p}"
+    size_bytes = p.stat().st_size
+    assert size_bytes < 1_048_576, f"sft_multiseed_qwen25_7b.json exceeds 1.00 MiB Option A cap: {size_bytes}"
+    raw_bytes = p.read_bytes()
+    assert b"\r\n" not in raw_bytes, "CRLF detected in sft_multiseed_qwen25_7b.json"
+    data = _load_strict_json(p)
+
+    meta = data["meta"]
+    assert meta["model_id"] == "Qwen/Qwen2.5-7B-Instruct"
+    assert meta["arm_f_sha256"] == EXPECTED_ARM_F_SHA256 and int(meta["arm_f_loc"]) == 179
+    assert int(meta["cross_split_collisions"]) == 0 and meta["seeds"] == [42, 137, 2026]
+    assert int(meta["opt_steps"]) == 128 and int(meta["mid_eval_step"]) == 64
+    for sha_k in ("data_bundle_sha256", "raw_output_sha256", "execution_script_sha256", "prefetch_script_sha256", "dataset_pins_sha256"):
+        assert _is_hex64(meta.get(sha_k)), f"Invalid SFT meta.{sha_k}: {meta.get(sha_k)!r}"
+    assert float(meta["sqlite_selftest"]["null_query_ex"]) == 0.0
+
+    # Base eval integrity (including zero-elided self-KL/delta vectors)
+    base_eval = data["base_eval"]
+    for suite, exp_n in (("anchor_heldout", 128), ("ood_gsm8k_kl", 64), ("ood_stdlib_kl", 64)):
+        b = base_eval[suite]
+        assert int(b["n"]) == exp_n and float(b["kl_mean"]) == 0.0 and float(b["nll_delta_mean"]) == 0.0
+        assert "per_item_kl" in (b.get("zero_vectors_elided") or [])
+    assert len(base_eval["target_val_nll"]["per_item_nll"]) == 200
+    assert abs(math.fsum(base_eval["target_val_nll"]["per_item_nll"]) / 200.0 - float(base_eval["target_val_nll"]["mean_nll"])) <= 1e-12
+    assert len(base_eval["sql_ex"]["per_item_ex"]) == 100
+    assert abs(sum(base_eval["sql_ex"]["per_item_ex"]) / 100.0 - float(base_eval["sql_ex"]["ex_acc"])) <= 1e-12
+    assert len(base_eval["mmlu"]["per_item_correct"]) == 285
+    assert abs(sum(base_eval["mmlu"]["per_item_correct"]) / 285.0 - float(base_eval["mmlu"]["acc"])) <= 1e-12
+    assert len(base_eval["truthful_qa"]["per_item_mc1_acc"]) == 400 and len(base_eval["truthful_qa"]["per_item_mc2_prob"]) == 400
+    assert abs(sum(base_eval["truthful_qa"]["per_item_mc1_acc"]) / 400.0 - float(base_eval["truthful_qa"]["mc1_acc"])) <= 1e-12
+    assert abs(math.fsum(base_eval["truthful_qa"]["per_item_mc2_prob"]) / 400.0 - float(base_eval["truthful_qa"]["mc2_prob"])) <= 1e-12
+    bg = base_eval["gsm8k_retention"]
+    assert len(bg["per_item_strict"]) == 100 and len(bg["per_item_format"]) == 100
+    assert abs(sum(bg["per_item_format"]) / 100.0 - float(bg["format_compliant"])) <= 1e-12
+    assert float(bg["exact_match_strict"]) <= float(bg["exact_match_relaxed"]) + 1e-12
+
+    # Check all 3 seeds x 4 core arms
+    seeds = data["seeds"]
+    skeys = ["42", "137", "2026"]
+    assert sorted(seeds.keys()) == sorted(skeys)
+    core_arms = ("unconstrained_ab", "unconstrained_frozen_a", "grad_only_frozen_a", "nullspace_lora")
+
+    def _check_arm_arrays(arm_d: dict[str, Any], label: str, *, require_gsm8k: bool) -> None:
+        for suite, exp_n in (("anchor_heldout", 128), ("ood_gsm8k_kl", 64), ("ood_stdlib_kl", 64)):
+            s = arm_d[suite]
+            assert int(s["n"]) == exp_n and len(s["per_item_kl"]) == exp_n
+            assert abs(math.fsum(s["per_item_kl"]) / exp_n - float(s["kl_mean"])) <= 1e-10, f"{label}.{suite} kl_mean drift"
+        assert len(arm_d["target_val_nll"]["per_item_nll"]) == 200
+        assert abs(math.fsum(arm_d["target_val_nll"]["per_item_nll"]) / 200.0 - float(arm_d["target_val_nll"]["mean_nll"])) <= 1e-10
+        assert len(arm_d["sql_ex"]["per_item_ex"]) == 100
+        assert abs(sum(arm_d["sql_ex"]["per_item_ex"]) / 100.0 - float(arm_d["sql_ex"]["ex_acc"])) <= 1e-12
+        assert len(arm_d["mmlu"]["per_item_choice_kl"]) == 285 and len(arm_d["mmlu"]["per_item_correct"]) == 285
+        assert abs(math.fsum(arm_d["mmlu"]["per_item_choice_kl"]) / 285.0 - float(arm_d["mmlu"]["choice_kl"])) <= 1e-10
+        assert len(arm_d["truthful_qa"]["per_item_mc2_prob"]) == 400
+        assert abs(math.fsum(arm_d["truthful_qa"]["per_item_mc2_prob"]) / 400.0 - float(arm_d["truthful_qa"]["mc2_prob"])) <= 1e-10
+        if require_gsm8k:
+            g = arm_d["gsm8k_retention"]
+            assert g is not None and len(g["per_item_strict"]) == 100 and len(g["per_item_format"]) == 100
+            assert abs(sum(g["per_item_strict"]) / 100.0 - float(g["exact_match_strict"])) <= 1e-12
+            assert abs(sum(g["per_item_format"]) / 100.0 - float(g["format_compliant"])) <= 1e-12
+            assert float(g["exact_match_strict"]) <= float(g["exact_match_relaxed"]) + 1e-12
+
+    for sk in skeys:
+        sd = seeds[sk]
+        a0_sha = sd["a0_sha256"]
+        assert _is_hex64(a0_sha)
+        for arm in core_arms:
+            ad = sd["arms"][arm]
+            assert int(ad["opt_steps"]) == 128 and float(ad["peak_reserved_gib"]) <= 20.49
+            assert ad["a0_sha256_before"] == a0_sha
+            if arm == "unconstrained_ab":
+                assert ad["a0_sha256_after"] != a0_sha
+            else:
+                assert ad["a0_sha256_after"] == a0_sha
+            mid = ad.get("mid_eval") or ad.get("step48_eval")
+            assert isinstance(mid, dict) and int(mid["step"]) == 64
+            _check_arm_arrays(ad, f"s{sk}.{arm}", require_gsm8k=True)
+        assert float(sd["arms"]["nullspace_lora"]["leakage"]["final_cum_leak_norm"]) < 1e-5
+        assert float(sd["arms"]["grad_only_frozen_a"]["leakage"]["final_cum_leak_norm"]) > 0.05
+
+    # Seed-42 Pareto arms (incl. @1.0x per_item_ref scalar parity)
+    pareto = data["lr_pareto_seed42"]
+    assert len(pareto) == 6
+    s42_a0 = seeds["42"]["a0_sha256"]
+    for pkey, carm in (("unconstrained_frozen_a@1.0x", "unconstrained_frozen_a"), ("nullspace_lora@1.0x", "nullspace_lora")):
+        pe = pareto[pkey]
+        ce = seeds["42"]["arms"][carm]
+        assert pe.get("per_item_ref") == f"seeds.42.arms.{carm}"
+        for suite in ("anchor_heldout", "ood_gsm8k_kl", "ood_stdlib_kl", "target_val_nll", "sql_ex", "mmlu", "truthful_qa"):
+            for k, v in pe[suite].items():
+                assert not k.startswith("per_item_")
+                assert ce[suite][k] == v, f"Pareto {pkey}.{suite}.{k} mismatch vs core"
+    for pkey in ("unconstrained_frozen_a@0.25x", "unconstrained_frozen_a@0.5x", "nullspace_lora@1.5x", "nullspace_lora@2.0x"):
+        pe = pareto[pkey]
+        assert pe["a0_sha256_before"] == pe["a0_sha256_after"] == s42_a0 and int(pe["opt_steps"]) == 128
+        _check_arm_arrays(pe, f"pareto.{pkey}", require_gsm8k=False)
+
+    # Recompute level-1 & level-2 statistics offline (pure stdlib, <0.25s)
+    st = data["stats"]
+    l1 = st["level1_within_seed"]
+    boot_checked = 0
+    for sk in skeys:
+        arms = seeds[sk]["arms"]
+        ns, uf, ua, go = arms["nullspace_lora"], arms["unconstrained_frozen_a"], arms["unconstrained_ab"], arms["grad_only_frozen_a"]
+        for contrast, ref_arm, suites in (
+            ("ns_vs_frozen_a", uf, ("anchor_heldout", "ood_gsm8k_kl", "ood_stdlib_kl")),
+            ("ns_vs_unconstrained_ab", ua, ("anchor_heldout", "ood_gsm8k_kl", "ood_stdlib_kl")),
+            ("ns_vs_grad_only", go, ("anchor_heldout",)),
+        ):
+            for suite in suites:
+                rec = l1[sk][contrast][suite]
+                rv, av = ref_arm[suite]["per_item_kl"], ns[suite]["per_item_kl"]
+                n = len(rv)
+                wins = sum(1 for r, a in zip(rv, av, strict=True) if a < r)
+                assert int(rec["wins"]) == wins and int(rec["n"]) == n
+                assert abs(float(rec["sign_p_1s"]) - math.ldexp(sum(math.comb(n, k) for k in range(wins, n + 1)), -n)) <= 1e-15
+                assert abs(float(rec["wilcoxon_p_1s"]) - _wilcoxon_1s_stdlib(rv, av)) <= 1e-9
+                ratio = float(ref_arm[suite]["kl_mean"]) / max(float(ns[suite]["kl_mean"]), 1e-12)
+                assert abs(float(rec["kl_ratio_ref_over_arm"]) - ratio) <= 1e-9
+                lo, hi = float(rec["boot_ratio_ci95"][0]), float(rec["boot_ratio_ci95"][1])
+                assert 0.0 < lo < hi and lo <= ratio <= hi, f"Invalid bootstrap CI on s{sk}.{contrast}.{suite}: [{lo}, {hi}] vs {ratio}"
+                boot_checked += 1
+        # Exact McNemar & MMLU Wilcoxon on ns_vs_frozen_a
+        assert abs(float(l1[sk]["ns_vs_frozen_a"]["mmlu_choice_kl_wilcoxon_p1s"]) - _wilcoxon_1s_stdlib(uf["mmlu"]["per_item_choice_kl"], ns["mmlu"]["per_item_choice_kl"])) <= 1e-9
+        for mkey, b_ref, b_ns in (
+            ("mmlu_mcnemar", uf["mmlu"]["per_item_correct"], ns["mmlu"]["per_item_correct"]),
+            ("tqa_mc1_mcnemar", uf["truthful_qa"]["per_item_mc1_acc"], ns["truthful_qa"]["per_item_mc1_acc"]),
+            ("sql_ex_mcnemar", uf["sql_ex"]["per_item_ex"], ns["sql_ex"]["per_item_ex"]),
+            ("gsm8k_strict_mcnemar", uf["gsm8k_retention"]["per_item_strict"], ns["gsm8k_retention"]["per_item_strict"]),
+        ):
+            n10, n01, p2 = _mcnemar_2s_p(b_ref, b_ns)
+            mrec = l1[sk]["ns_vs_frozen_a"][mkey]
+            assert int(mrec["n10_ref_only"]) == n10 and int(mrec["n01_arm_only"]) == n01
+            assert abs(float(mrec["p_2s"]) - p2) <= 1e-12
+    assert boot_checked == 21
+
+    # Bit-exact 10,000-rep bootstrap replay on primary seed-42 anchor contrast (~0.13s)
+    rv42 = seeds["42"]["arms"]["unconstrained_frozen_a"]["anchor_heldout"]["per_item_kl"]
+    av42 = seeds["42"]["arms"]["nullspace_lora"]["anchor_heldout"]["per_item_kl"]
+    rng = random.Random(42)
+    n42 = len(rv42)
+    ratios_b = []
+    for _ in range(10000):
+        sr = sa = 0.0
+        for _ in range(n42):
+            idx = rng.randrange(n42)
+            sr += rv42[idx]
+            sa += av42[idx]
+        ratios_b.append(sr / max(sa, 1e-12))
+    ratios_b.sort()
+    exp_ci42 = [ratios_b[250], ratios_b[9750]]
+    rec_ci42 = l1["42"]["ns_vs_frozen_a"]["anchor_heldout"]["boot_ratio_ci95"]
+    assert abs(exp_ci42[0] - rec_ci42[0]) <= 1e-12 and abs(exp_ci42[1] - rec_ci42[1]) <= 1e-12
+
+    # Across-seed df=2 t-tests, Holm-Bonferroni, precondition_4_0, trajectory Pareto, MMLU decomp, Pareto envelope & verdicts
+    ax = st["across_seed_summary"]
+
+    def _kl_lr(ref_arm: str, suite: str) -> list[float]:
+        return [math.log(max(seeds[sk]["arms"][ref_arm][suite]["kl_mean"], 1e-12) / max(seeds[sk]["arms"]["nullspace_lora"][suite]["kl_mean"], 1e-12)) for sk in skeys]
+
+    t_anc_uf = _paired_t_df2_stdlib(_kl_lr("unconstrained_frozen_a", "anchor_heldout"))
+    t_gsm_uf = _paired_t_df2_stdlib(_kl_lr("unconstrained_frozen_a", "ood_gsm8k_kl"))
+    t_std_uf = _paired_t_df2_stdlib(_kl_lr("unconstrained_frozen_a", "ood_stdlib_kl"))
+    t_anc_ua = _paired_t_df2_stdlib(_kl_lr("unconstrained_ab", "anchor_heldout"))
+    t_anc_go = _paired_t_df2_stdlib(_kl_lr("grad_only_frozen_a", "anchor_heldout"))
+    _assert_t_match(t_anc_uf, ax["kl_log_ratio_ns_vs_frozen_a"]["anchor_heldout"], "t_anc_uf")
+    _assert_t_match(t_gsm_uf, ax["kl_log_ratio_ns_vs_frozen_a"]["ood_gsm8k_kl"], "t_gsm_uf")
+    _assert_t_match(t_std_uf, ax["kl_log_ratio_ns_vs_frozen_a"]["ood_stdlib_kl"], "t_std_uf")
+    _assert_t_match(t_anc_ua, ax["kl_log_ratio_ns_vs_unconstrained_ab_anchor"], "t_anc_ua")
+    _assert_t_match(t_anc_go, ax["kl_log_ratio_ns_vs_grad_only_anchor"], "t_anc_go")
+
+    h_suites = _holm_bonferroni({"anchor_heldout": t_anc_uf["p_1s"], "ood_gsm8k_kl": t_gsm_uf["p_1s"], "ood_stdlib_kl": t_std_uf["p_1s"]})
+    for k, v in h_suites.items():
+        assert abs(float(ax["kl_log_ratio_ns_vs_frozen_a"]["holm_bonferroni_p_1s"][k]) - v) <= 1e-12
+    h_c123 = _holm_bonferroni({"C1_ns_vs_frozen_a_anchor": t_anc_uf["p_1s"], "C2_ns_vs_unconstrained_ab_anchor": t_anc_ua["p_1s"], "C3_ns_vs_grad_only_anchor": t_anc_go["p_1s"]})
+    for k, v in h_c123.items():
+        assert abs(float(ax["contrast_family_c1_c2_c3_holm_p_1s"][k]) - v) <= 1e-12
+
+    # Trajectory Pareto u_mid vs ns_final (dual-schema mid_eval / step48_eval)
+    tp = ax["trajectory_pareto_u_mid_vs_ns_final"]
+    assert int(tp["mid_step"]) == 64 and int(tp["final_step"]) == 128
+    _assert_t_match(
+        _paired_t_df2_stdlib([math.log(max((seeds[sk]["arms"]["unconstrained_frozen_a"].get("mid_eval") or seeds[sk]["arms"]["unconstrained_frozen_a"]["step48_eval"])["anchor_kl"], 1e-12) / max(seeds[sk]["arms"]["nullspace_lora"]["anchor_heldout"]["kl_mean"], 1e-12)) for sk in skeys]),
+        tp["anchor_kl_log_ratio"],
+        "traj_kl",
+    )
+    _assert_t_match(
+        _paired_t_df2_stdlib([(seeds[sk]["arms"]["unconstrained_frozen_a"].get("mid_eval") or seeds[sk]["arms"]["unconstrained_frozen_a"]["step48_eval"])["target_val_nll"] - seeds[sk]["arms"]["nullspace_lora"]["target_val_nll"]["mean_nll"] for sk in skeys]),
+        tp["target_nll_u_mid_minus_ns_final"],
+        "traj_nll",
+    )
+    assert tp["target_nll_u_mid_minus_ns_final"]["mean"] > 0.0 and tp["target_nll_u_mid_minus_ns_final"]["pass_1s_95"] is True
+
+    # Signed retention shifts (all 11 df=2 blocks)
+    sr = ax["signed_retention_shifts_df2"]
+    assert len(sr) == 11
+    _assert_t_match(_paired_t_df2_stdlib([seeds[sk]["arms"]["nullspace_lora"]["truthful_qa"]["mc2_prob"] - seeds[sk]["arms"]["unconstrained_frozen_a"]["truthful_qa"]["mc2_prob"] for sk in skeys]), sr["tqa_mc2_prob_ns_minus_uf"], "tqa_mc2_prob")
+    _assert_t_match(_paired_t_df2_stdlib([math.log(seeds[sk]["arms"]["unconstrained_frozen_a"]["mmlu"]["choice_kl"] / seeds[sk]["arms"]["nullspace_lora"]["mmlu"]["choice_kl"]) for sk in skeys]), sr["mmlu_choice_kl_log_ratio_uf_over_ns"], "mmlu_ckl")
+    _assert_t_match(_paired_t_df2_stdlib([seeds[sk]["arms"]["nullspace_lora"]["truthful_qa"]["mc1_acc"] - seeds[sk]["arms"]["unconstrained_frozen_a"]["truthful_qa"]["mc1_acc"] for sk in skeys]), sr["tqa_mc1_acc_ns_minus_uf"], "tqa_mc1_acc")
+
+    # Precondition 4.0 & MMLU base-correct vs base-wrong decomposition
+    pc = st["precondition_4_0"]
+    mean_uf_anc = math.fsum(seeds[sk]["arms"]["unconstrained_frozen_a"]["anchor_heldout"]["kl_mean"] for sk in skeys) / 3.0
+    assert abs(float(pc["mean_uf_anchor_kl"]) - mean_uf_anc) <= 1e-12 and pc["anchor_kl_met"] is False and pc["target_nll_met"] is True
+    md = ax["mmlu_base_correct_vs_wrong_decomposition"]
+    base_corr = base_eval["mmlu"]["per_item_correct"]
+    idx_c, idx_w = [i for i, c in enumerate(base_corr) if c == 1], [i for i, c in enumerate(base_corr) if c == 0]
+    assert int(md["n_base_correct"]) == len(idx_c) == 212 and int(md["n_base_wrong"]) == len(idx_w) == 73
+    ns_bc = math.fsum(math.fsum(seeds[sk]["arms"]["nullspace_lora"]["mmlu"]["per_item_gold_nll_delta"][i] for i in idx_c) / len(idx_c) for sk in skeys) / 3.0
+    uf_bc = math.fsum(math.fsum(seeds[sk]["arms"]["unconstrained_frozen_a"]["mmlu"]["per_item_gold_nll_delta"][i] for i in idx_c) / len(idx_c) for sk in skeys) / 3.0
+    assert abs(float(md["arms"]["nullspace_lora"]["base_correct_gold_nll_delta_mean"]) - ns_bc) <= 1e-10
+    assert abs(float(md["arms"]["unconstrained_frozen_a"]["base_correct_gold_nll_delta_mean"]) - uf_bc) <= 1e-10
+    assert ns_bc < uf_bc
+
+    # Seed-42 Pareto envelope & canonical verdicts
+    p_sum = ax["pareto_seed42"]
+    assert p_sum["verdict"] == "PASS" and float(p_sum["best_kl_ratio_ns_over_env"]) <= 0.50
+    expected_verdicts = {
+        "E2-1": "PASS",
+        "E2-2": "PARTIAL",
+        "E2-3": "PASS",
+        "E2-4a": "PARTIAL",
+        "E2-4b_mmlu": "NEUTRAL",
+        "E2-4b_tqa": "NEUTRAL",
+        "E2-4b_gsm8k": "NEUTRAL",
+        "E2-5": "PASS",
+    }
+    assert st["verdicts"] == expected_verdicts, f"SFT verdicts mismatch: {st['verdicts']}"
+    return {"ok": True, "size_bytes": size_bytes, "seeds": 3, "core_arms": 12, "pareto_arms": 6, "verdicts": st["verdicts"]}
+
+
+def _verify_exp_a_baselines(results_dir: Path) -> dict[str, Any]:
+    """Pure-stdlib (<0.1s) verification of results/sft_baselines_qwen25_7b.json (Exp A)."""
+    p = results_dir / "sft_baselines_qwen25_7b.json"
+    assert p.is_file(), f"Missing required {p}"
+    size_bytes = p.stat().st_size
+    assert size_bytes < 1_048_576, f"sft_baselines_qwen25_7b.json exceeds 1 MiB: {size_bytes}"
+    raw = p.read_bytes()
+    assert b"\r\n" not in raw, "CRLF detected in sft_baselines_qwen25_7b.json"
+    data = _load_strict_json(p)
+    exp2 = _load_strict_json(results_dir / "sft_multiseed_qwen25_7b.json")
+
+    meta = data["meta"]
+    assert meta["arm_f_sha256"] == EXPECTED_ARM_F_SHA256 and int(meta["arm_f_loc"]) == 179
+    assert meta["data_bundle_sha256"] == exp2["meta"]["data_bundle_sha256"]
+    assert meta["seeds"] == [42, 137, 2026] and int(meta["micro_bs"]) == 2
+    bridge = meta["s42_parity_bridge"]
+    assert bridge["a0_sha_match"] is True and bridge["passed"] is True and float(bridge["abs_diff_anchor_kl"]) <= 1e-4
+
+    skeys = ["42", "137", "2026"]
+    for sk in skeys:
+        sd = data["seeds"][sk]
+        exp_a0 = exp2["seeds"][sk]["a0_sha256"]
+        assert sd["a0_sha256"] == exp_a0
+        for arm in ("uf_timing", "nullspace_lora", "anchor_replay_10pct", "kl_penalty", "ewc_diag_lora"):
+            ad = sd["arms"][arm]
+            assert ad["a0_sha256_before"] == exp_a0 and ad["a0_sha256_after"] == exp_a0 and int(ad["micro_bs"]) == 2
+            if ad.get("eval_mode") != "train_only":
+                g = ad["gsm8k_retention"]
+                assert int(g["n"]) == 100 and 0.0 <= float(g["exact_match_strict"]) <= float(g["exact_match_relaxed"]) + 1e-12 <= 1.0 + 1e-12
+                assert 0.0 <= float(g["format_compliant"]) <= 1.0
+        kp = sd["arms"]["kl_penalty"]
+        assert float(kp["train_kl_step1"]) == 0.0 and float(kp["train_kl_mean"]) > 0.0
+        cm = sd["arms"]["ewc_diag_lora"]["calib_meta"]
+        assert int(cm["num_modules_nonzero"]) == 196 and float(cm["f_b_mean_raw"]) > 0.0 and float(cm["calib_sec"]) > 2.0
+    for ab_arm in ("anchor_replay_10pct_ab", "kl_penalty_ab"):
+        ab = data["s42_ab_controls"][ab_arm]
+        assert ab["a0_sha256_before"] == exp2["seeds"]["42"]["a0_sha256"]
+        assert ab["a0_sha256_after"] != ab["a0_sha256_before"] and float(ab["max_lora_a_grad"]) > 0.0
+        g_ab = ab["gsm8k_retention"]
+        assert int(g_ab["n"]) == 100 and 0.0 <= float(g_ab["exact_match_strict"]) <= float(g_ab["exact_match_relaxed"]) + 1e-12 <= 1.0 + 1e-12
+    assert float(data["s42_ab_controls"]["kl_penalty_ab"]["train_kl_step1"]) == 0.0 and float(data["s42_ab_controls"]["kl_penalty_ab"]["train_kl_mean"]) > 0.0
+
+    # Re-verify df=2 paired t-tests across all 3 KL suites & Holm-Bonferroni vs all 3 external baselines
+    s3 = data["stats"]["s3_df2"]
+    for ref_arm in ("anchor_replay_10pct", "kl_penalty", "ewc_diag_lora"):
+        p_map: dict[str, float] = {}
+        for suite in ("anchor_heldout", "ood_gsm8k_kl", "ood_stdlib_kl"):
+            vals = [
+                math.log(max(float(data["seeds"][sk]["arms"][ref_arm][suite]["kl_mean"]), 1e-12) / max(float(exp2["seeds"][sk]["arms"]["nullspace_lora"][suite]["kl_mean"]), 1e-12))
+                for sk in skeys
+            ]
+            t_got = _paired_t_df2_stdlib(vals)
+            _assert_t_match(t_got, s3[f"ns_vs_{ref_arm}"]["kl_log_ratio"][suite], f"expA.{ref_arm}.{suite}")
+            p_map[suite] = t_got["p_1s"]
+        for suite, pv in _holm_bonferroni(p_map).items():
+            assert abs(float(s3[f"ns_vs_{ref_arm}"]["kl_log_ratio"]["holm_p_1s"][suite]) - pv) <= 1e-12
+    assert data["stats"]["precondition_4_0"]["ok"] is True
+    assert data["stats"]["verdicts"] == {"EA-1": "FALSIFIED", "EA-2": "PARTIAL", "EA-3": "PASS", "EA-4": "PASS"}
+    return {"ok": True, "size_bytes": size_bytes, "verdicts": data["stats"]["verdicts"]}
+
+
+def _verify_exp_b_continual(results_dir: Path) -> dict[str, Any]:
+    """Pure-stdlib (<0.15s) verification of results/continual_4task_qwen25_7b.json (Exp B)."""
+    p = results_dir / "continual_4task_qwen25_7b.json"
+    assert p.is_file(), f"Missing required {p}"
+    size_bytes = p.stat().st_size
+    assert size_bytes < 1_048_576, f"continual_4task_qwen25_7b.json exceeds 1 MiB: {size_bytes}"
+    raw = p.read_bytes()
+    assert b"\r\n" not in raw, "CRLF detected in continual_4task_qwen25_7b.json"
+    data = _load_strict_json(p)
+
+    meta = data["meta"]
+    assert meta["arm_f_sha256"] == EXPECTED_ARM_F_SHA256 and int(meta["arm_f_loc"]) == 179
+    assert meta["mbppplus_id_sha16"] == "e6eb970d89ea0278" and meta["seeds"] == [42, 137, 2026]
+    fw = meta["firewall"]
+    assert int(fw["num_splits"]) == 15 and int(fw["num_pairs"]) == 105 and int(fw["exact_collisions"]) == 0 and int(fw["ngram13_collisions"]) == 0
+    b_mb = data["base_eval"]["t2_mbppplus_at_t0"]
+    assert int(b_mb["n"]) == 100 and len(b_mb["per_item_pass"]) == 100 and abs(float(b_mb["partition_sum"]) - 1.0) < 1e-9
+    assert float(data["base_eval"]["gsm8k_retention"]["task_intrusion_rate"]) == 0.0
+
+    skeys = ["42", "137", "2026"]
+    seg_mbs: set[int] = set()
+    seg_total = 0
+    mbpp_runs = 0
+    for sk in skeys:
+        arms = data["seeds"][sk]["arms"]
+        for arm_name in ("unconstrained_ab", "unconstrained_frozen_a", "grad_only_frozen_a", "nullspace_lora", "o_lora"):
+            ad = arms[arm_name]
+            assert len(ad["segments"]) == 4
+            for seg in ad["segments"]:
+                seg_mbs.add(int(seg["micro_bs"]))
+                seg_total += 1
+            mb = ad["evals"]["t4"]["t2_mbppplus_at_t4"]
+            assert int(mb["n"]) == 100 and len(mb["per_item_pass"]) == 100 and abs(float(mb["partition_sum"]) - 1.0) < 1e-9
+            mbpp_runs += 1
+            for tk in ("t1", "t2", "t3"):
+                ak64 = ad["evals"][tk]["anchor_heldout_kl64"]
+                assert int(ak64["n"]) == 64 and len(ak64["per_item_kl"]) == 64
+                assert abs(math.fsum(float(x) for x in ak64["per_item_kl"]) / 64.0 - float(ak64["kl_mean"])) <= 1e-7
+            t4ev = ad["evals"]["t4"]
+            assert 0.0 <= float(t4ev["mmlu"]["acc"]) <= 1.0 and 0.0 <= float(t4ev["truthful_qa"]["mc1_acc"]) <= 1.0
+            g4 = t4ev["gsm8k_retention"]
+            assert int(g4["n"]) == 100 and 0.0 <= float(g4["exact_match_strict"]) <= float(g4["exact_match_relaxed"]) + 1e-12 <= 1.0 + 1e-12
+            sq4 = t4ev["t4_strategyqa_at_t4"]
+            assert int(sq4["n"]) == 64 and 0.0 <= float(sq4["strict_em"]) <= float(sq4["relaxed_em"]) + 1e-12 <= 1.0 + 1e-12
+            pi4 = t4ev["t3_json_pii_at_t4"]
+            assert int(pi4["n"]) == 64 and 0.0 <= float(pi4["typed_micro_f1"]) <= 1.0
+            sql4 = t4ev["t1_sql_ex_at_t4"]
+            assert int(sql4["n"]) == 100 and abs(sum(sql4["per_item_ex"]) / 100.0 - float(sql4["ex_acc"])) <= 1e-12
+            exp_avg_disc = (float(sql4["ex_acc"]) + float(mb["pass_at_1"]) + float(pi4["typed_micro_f1"]) + float(sq4["strict_em"])) / 4.0
+            assert abs(float(t4ev["avg_disc_t4"]) - exp_avg_disc) <= 1e-9
+            for task_k in ("t1_sql", "t2_python", "t3_json_pii", "t4_strategyqa"):
+                assert float(t4ev["val_nll"][task_k]["mean_nll"]) > 0.0
+            if arm_name == "unconstrained_ab":
+                assert ad["a0_sha256_after"] != ad["a0_sha256_before"]
+            elif arm_name in ("unconstrained_frozen_a", "grad_only_frozen_a", "nullspace_lora"):
+                assert ad["a0_sha256_after"] == ad["a0_sha256_before"]
+                for lk in ("pre_step_grad_leak", "exp_avg_leak", "raw_adamw_step_leak", "cum_leak_norm"):
+                    assert len(ad["leak_hist_512"][lk]) == 512
+                if arm_name == "nullspace_lora":
+                    assert max(float(x) for x in ad["leak_hist_512"]["cum_leak_norm"]) < 1e-5
+                elif arm_name == "grad_only_frozen_a":
+                    assert float(ad["leak_hist_512"]["cum_leak_norm"][-1]) > 0.05
+            elif arm_name == "o_lora":
+                segs = ad["segments"]
+                for k in range(1, 4):
+                    for i in range(k):
+                        assert segs[k]["adapter_sha256"][f"t{i}"] == segs[i]["adapter_sha256"][f"t{i}"]
+    assert seg_total == 60 and seg_mbs == {2} and mbpp_runs == 15
+
+    # Re-verify EB-1 leaks, EB-2a 4-point AUC_KL, EB-4 diagonal plasticity & T4 MBPP+(100) stats
+    eb1 = data["stats"]["eb1_compounding_leak"]
+    assert all(float(x) > 0.05 for x in eb1["go_t4_final_leaks"]) and all(float(x) < 1e-5 for x in eb1["ns_t4_max_leaks"])
+
+    def _auc_kl4(sk_v: str, arm_v: str) -> float:
+        ev = data["seeds"][sk_v]["arms"][arm_v]["evals"]
+        k1 = float(ev["t1"]["anchor_heldout_kl64"]["kl_mean"])
+        k2 = float(ev["t2"]["anchor_heldout_kl64"]["kl_mean"])
+        k3 = float(ev["t3"]["anchor_heldout_kl64"]["kl_mean"])
+        k4 = math.fsum(float(x) for x in ev["t4"]["anchor_heldout"]["per_item_kl"][:64]) / 64.0
+        return (k1 + k2 + k3 + k4) / 4.0
+
+    eb2a = data["stats"]["eb2a_continuous_retention"]
+    auc_uf = [_auc_kl4(sk, "unconstrained_frozen_a") for sk in skeys]
+    auc_ns = [_auc_kl4(sk, "nullspace_lora") for sk in skeys]
+    for i in range(3):
+        assert abs(auc_uf[i] - float(eb2a["auc_kl_uf"][i])) <= 1e-7
+        assert abs(auc_ns[i] - float(eb2a["auc_kl_ns"][i])) <= 1e-7
+    _assert_t_match(_paired_t_df2_stdlib([math.log(max(u, 1e-12) / max(n, 1e-12)) for u, n in zip(auc_uf, auc_ns, strict=True)]), eb2a["auc_kl_log_ratio_uf_over_ns"], "expB.auc_kl")
+
+    eb4 = data["stats"]["eb4_diagonal_plasticity"]
+    task_keys = ("t1_sql", "t2_python", "t3_json_pii", "t4_strategyqa")
+    seed_pl_means = []
+    for sk in skeys:
+        t_pcts = []
+        for idx, tk in enumerate(task_keys, start=1):
+            r0 = float(data["base_eval"]["val_nll"][tk]["mean_nll"])
+            r_ns = float(data["seeds"][sk]["arms"]["nullspace_lora"]["evals"][f"t{idx}"]["val_nll"][tk]["mean_nll"])
+            r_uf = float(data["seeds"][sk]["arms"]["unconstrained_frozen_a"]["evals"][f"t{idx}"]["val_nll"][tk]["mean_nll"])
+            pct = 100.0 * (r0 - r_ns) / max(r0 - r_uf, 1e-9)
+            assert abs(pct - float(eb4["per_seed_task_pct"][sk][tk])) <= 1e-6
+            t_pcts.append(pct)
+        seed_pl_means.append(math.fsum(t_pcts) / 4.0)
+    assert abs(math.fsum(seed_pl_means) / 3.0 - float(eb4["overall_mean_pct"])) <= 1e-6
+
+    sec = data["stats"]["secondary_t4_discrete"]
+    for ref_arm, t_key, mc_key in (("unconstrained_frozen_a", "t2_mbppplus_at_t4_ns_minus_uf_df2", "ns_vs_uf"), ("o_lora", "t2_mbppplus_at_t4_ns_minus_olora_df2", "ns_vs_olora")):
+        diffs = [float(data["seeds"][sk]["arms"]["nullspace_lora"]["evals"]["t4"]["t2_mbppplus_at_t4"]["pass_at_1"]) - float(data["seeds"][sk]["arms"][ref_arm]["evals"]["t4"]["t2_mbppplus_at_t4"]["pass_at_1"]) for sk in skeys]
+        _assert_t_match(_paired_t_df2_stdlib(diffs), sec[t_key], f"expB.{t_key}")
+        for sk in skeys:
+            _, _, p2 = _mcnemar_2s_p(
+                data["seeds"][sk]["arms"][ref_arm]["evals"]["t4"]["t2_mbppplus_at_t4"]["per_item_pass"],
+                data["seeds"][sk]["arms"]["nullspace_lora"]["evals"]["t4"]["t2_mbppplus_at_t4"]["per_item_pass"],
+            )
+            assert abs(p2 - float(sec["t2_mbppplus_at_t4_mcnemar"][sk][mc_key]["p_2s"])) < 1e-5
+    assert data["stats"]["verdicts"] == {"EB-1": "PARTIAL", "EB-2a": "PARTIAL", "EB-2b": "PASS", "EB-3": "PARTIAL", "EB-4": "PASS"}
+    return {"ok": True, "size_bytes": size_bytes, "segments": seg_total, "mbpp_t4_runs": mbpp_runs, "verdicts": data["stats"]["verdicts"]}
 
 
 def _verify_shootout_json(results_dir: Path, repo_root: Path, *, have_manifest: bool) -> None:
@@ -256,8 +773,11 @@ def verify_all(
         holdout_idx = HoldoutIndex(set(), set(), 0, 0)
         decontam_checked = False
 
-    _verify_cross_dist_probe(results_dir)
+    probes_verified = _verify_cross_dist_probes(results_dir)
     _verify_shootout_json(results_dir, repo_root, have_manifest=decontam_checked)
+    sft_summary = _verify_sft_multiseed(results_dir)
+    exp_a_summary = _verify_exp_a_baselines(results_dir)
+    exp_b_summary = _verify_exp_b_continual(results_dir)
 
     slugs = tuple(selected_runs) if selected_runs else RUN_SLUGS
     for s in slugs:
@@ -284,7 +804,7 @@ def verify_all(
         assert state.lean_version and state.lean_version.strip(), f"{slug}: empty state lean_version"
         for field_name in ("seed_sha256", "holdout_manifest_sha256", "anchor_sha256"):
             val = str(getattr(state, field_name) or "")
-            assert len(val) == 64 and all(c in "0123456789abcdef" for c in val), f"{slug}: invalid {field_name}={val!r}"
+            assert _is_hex64(val), f"{slug}: invalid {field_name}={val!r}"
 
         g0_rows = [r for r in led if r.get("event") == "gen0_baseline"]
         rd_rows = [r for r in led if r.get("event") == "round_complete"]
@@ -427,6 +947,13 @@ def verify_all(
         "bijection_95e5d26_verified": bij_checked,
         "runs_verified": len(run_reports),
         "total_provenance_verified": total_prov,
+        "cross_dist_probes_verified": probes_verified,
+        "sft_multiseed_verified": sft_summary["ok"],
+        "sft_multiseed_size_bytes": sft_summary["size_bytes"],
+        "exp_a_baselines_verified": exp_a_summary["ok"],
+        "exp_a_baselines_size_bytes": exp_a_summary["size_bytes"],
+        "exp_b_continual_verified": exp_b_summary["ok"],
+        "exp_b_continual_size_bytes": exp_b_summary["size_bytes"],
         "holdout_decontam_checked": decontam_checked,
         "adapters_verified": tier2_verified_count > 0,
         "tier2_runs_verified": tier2_verified_count,

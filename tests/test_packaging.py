@@ -173,7 +173,7 @@ def test_results_strict_rfc8259_json_and_audit_consistency(tmp_path: Path) -> No
                 if ln.strip():
                     json.loads(ln, parse_constant=_reject_nonfinite)
             checked_files += 1
-    assert checked_files >= 19
+    assert checked_files >= 25
 
     # Run from tmp_path without --results-dir to prove CWD independence
     r = subprocess.run(
@@ -184,12 +184,15 @@ def test_results_strict_rfc8259_json_and_audit_consistency(tmp_path: Path) -> No
         check=True,
     )
     out = json.loads(r.stdout, parse_constant=_reject_nonfinite)
-    assert out["ok"] is True and out["runs_verified"] == 4 and out["total_provenance_verified"] == 1792
+    assert out["ok"] is True and out["runs_verified"] == 5 and out["total_provenance_verified"] == 2277
+    assert out["cross_dist_probes_verified"] == 2 and out["sft_multiseed_verified"] is True
+    assert out["exp_a_baselines_verified"] is True and out["exp_b_continual_verified"] is True
     assert out["code_sha256_checked"] == 13 and out["bijection_95e5d26_verified"] == 12
     assert out["runs"]["mlx_full_seed42"]["new_holdout_wins_checked"] == 14
+    assert out["runs"]["cuda_no_arm_f_seed137"]["provenance_checked"] == 485
     assert not list(results_dir.glob("*/audit_report.json")), "verify_results.py must remain strictly read-only"
 
-    # Tier-1 red-team forgery rejection guards (7 independent attacks)
+    # Tier-1 red-team forgery rejection guards (11 independent attacks)
     def _expect_reject(mutator: Any, label: str) -> None:
         forged = tmp_path / f"forged_{label}"
         shutil.copytree(results_dir, forged)
@@ -248,8 +251,36 @@ def test_results_strict_rfc8259_json_and_audit_consistency(tmp_path: Path) -> No
         outs[k_false] = True
         p.write_text(json.dumps(obj, indent=2) + "\n", encoding="utf-8")
 
+    def _forge_cuda_probe(d: Path) -> None:
+        p = d / "cross_dist_probe_cuda_seed137.json"
+        obj = json.loads(p.read_text("utf-8"))
+        obj["nonmath_stdlib_prose_64"]["kl_ratio_noaf_over_full"] = 123.0
+        p.write_text(json.dumps(obj, indent=2) + "\n", encoding="utf-8")
+
+    def _forge_sft_verdict(d: Path) -> None:
+        p = d / "sft_multiseed_qwen25_7b.json"
+        obj = json.loads(p.read_text("utf-8"))
+        obj["stats"]["verdicts"]["E2-2"] = "PASS"
+        p.write_text(json.dumps(obj) + "\n", encoding="utf-8")
+
+    def _forge_exp_a(d: Path) -> None:
+        p = d / "sft_baselines_qwen25_7b.json"
+        obj = json.loads(p.read_text("utf-8"))
+        obj["stats"]["s3_df2"]["ns_vs_kl_penalty"]["kl_log_ratio"]["ood_gsm8k_kl"]["mean"] += 0.25
+        p.write_text(json.dumps(obj) + "\n", encoding="utf-8")
+
+    def _forge_exp_b(d: Path) -> None:
+        p = d / "continual_4task_qwen25_7b.json"
+        obj = json.loads(p.read_text("utf-8"))
+        obj["stats"]["eb2a_continuous_retention"]["auc_kl_ns"][0] = 0.0001
+        p.write_text(json.dumps(obj) + "\n", encoding="utf-8")
+
     _expect_reject(_forge_win_sha, "win_sha")
     _expect_reject(_forge_probe, "probe_ratio")
+    _expect_reject(_forge_cuda_probe, "cuda_probe_ratio")
+    _expect_reject(_forge_sft_verdict, "sft_verdict")
+    _expect_reject(_forge_exp_a, "exp_a_ood")
+    _expect_reject(_forge_exp_b, "exp_b_auc_kl")
     _expect_reject(_drop_gen0, "missing_gen0")
     _expect_reject(_drift_lean_ver, "lean_version")
     _expect_reject(_blank_seed_sha, "blank_seed_sha")
@@ -305,7 +336,7 @@ def test_zero_pii_zero_private_leaks_and_zero_placeholders() -> None:
             continue
         rel = fp.relative_to(REPO_ROOT).as_posix()
         if any(
-            part in {".git", ".venv", "__pycache__", ".pytest_cache", ".ruff_cache", ".arena_cache", ".arena_core_runs", ".nullspace_lora_runs"}
+            part in {".git", ".venv", "__pycache__", ".pytest_cache", ".ruff_cache", ".arena_cache", ".arena_core_runs", ".nullspace_lora_runs", ".sft_bench_cache", "launch_assets"}
             for part in fp.parts
         ):
             continue
@@ -488,7 +519,7 @@ def test_zero_monolith_imports_4k_loc_cap_and_95e5d26_bijection() -> None:
     sys.path.insert(0, str(REPO_ROOT / "scripts"))
     import verify_results as vr
 
-    for sub in ("nullspace_lora", "tests", "examples", "scripts"):
+    for sub in ("nullspace_lora", "tests", "examples", "scripts", "benchmarks"):
         for fp in sorted((REPO_ROOT / sub).rglob("*.py")):
             tree = ast.parse(fp.read_text(encoding="utf-8"), filename=str(fp))
             for node in ast.walk(tree):
@@ -512,7 +543,7 @@ def test_zero_monolith_imports_4k_loc_cap_and_95e5d26_bijection() -> None:
     assert code_checked == 13 and bij_checked == 12
     assert hashlib.sha256((REPO_ROOT / "nullspace_lora" / "arm_f.py").read_bytes()).hexdigest() == vr.EXPECTED_ARM_F_SHA256
 
-    # Verify 4/4 config_sha256() algorithmic parity against committed results/
+    # Verify 5/5 config_sha256() algorithmic parity against committed results/
     for slug in vr.RUN_SLUGS:
         rdir = REPO_ROOT / "results" / slug
         cfg = ArenaCoreConfig.from_yaml(rdir / "frozen_config.yaml")
@@ -521,10 +552,10 @@ def test_zero_monolith_imports_4k_loc_cap_and_95e5d26_bijection() -> None:
 
 
 def test_standalone_pyproject_metadata_and_no_private_deps() -> None:
-    """Verify standalone pyproject.toml metadata (nullspace-lora v1.0.0, PEP 639 licenses, lean core deps, extras) and BibTeX."""
+    """Verify standalone pyproject.toml metadata (nullspace-lora v1.1.0, PEP 639 licenses, lean core deps, extras) and BibTeX."""
     data = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     proj = data["project"]
-    assert proj["name"] == "nullspace-lora" and proj["version"] == "1.0.0"
+    assert proj["name"] == "nullspace-lora" and proj["version"] == "1.1.0"
     assert proj["license"] == "MIT"
     assert proj["license-files"] == ["LICENSE", "NOTICE", "LICENSES/*.txt"]
     assert proj["urls"]["Repository"] == "https://github.com/hensmth/nullspace-lora"
@@ -532,8 +563,9 @@ def test_standalone_pyproject_metadata_and_no_private_deps() -> None:
     core_deps = {re.split(r"[<>=!~;\s]", d)[0].lower() for d in proj["dependencies"]}
     assert core_deps == {"numpy", "pyyaml", "safetensors"}
     opt = proj["optional-dependencies"]
-    assert {"torch", "peft", "mlx", "cuda", "dev"}.issubset(set(opt))
-    assert "transformers>=4.56.0" in opt["peft"]
+    assert {"torch", "peft", "mlx", "cuda", "bench", "dev"}.issubset(set(opt))
+    assert "transformers>=4.56.0" in opt["peft"] and "transformers>=4.56.0" in opt["cuda"]
+    assert "datasets>=3.0.0" in opt["bench"]
     for extra in ("mlx", "cuda", "dev"):
         assert "sympy" in {re.split(r"[<>=!~;\s\[]", d)[0].lower() for d in opt[extra]}
     assert proj["scripts"] == {"nullspace-lora": "nullspace_lora.loop:main"}
@@ -541,6 +573,8 @@ def test_standalone_pyproject_metadata_and_no_private_deps() -> None:
 
     all_dep_strs = list(proj["dependencies"]) + [d for xs in opt.values() for d in xs]
     all_dep_names = {re.split(r"[<>=!~;\s\[]", d)[0].lower() for d in all_dep_strs}
+    non_bench_dep_strs = list(proj["dependencies"]) + [d for k, xs in opt.items() if k != "bench" for d in xs]
+    non_bench_dep_names = {re.split(r"[<>=!~;\s\[]", d)[0].lower() for d in non_bench_dep_strs}
     banned_deps = {
         "httpx",
         "ijson",
@@ -551,7 +585,6 @@ def test_standalone_pyproject_metadata_and_no_private_deps() -> None:
         "usearch",
         "bitsandbytes",
         "trl",
-        "datasets",
         "mlx-tune",
         "mlx-embeddings",
         "mflux",
@@ -559,9 +592,10 @@ def test_standalone_pyproject_metadata_and_no_private_deps() -> None:
         "google-genai",
     }
     assert not (all_dep_names & banned_deps), f"Monolith deps leaked into pyproject.toml: {all_dep_names & banned_deps}"
+    assert "datasets" not in non_bench_dep_names, "datasets must be scoped strictly to optional [bench] extra"
     assert "accelerate" in {re.split(r"[<>=!~;\s\[]", d)[0].lower() for d in opt["cuda"]}
     readme_txt = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
-    assert "@software{nullspace_lora_2026" in readme_txt and "version = {1.0.0}" in readme_txt
+    assert "@software{nullspace_lora_2026" in readme_txt and "version = {1.1.0}" in readme_txt
 
 
 def test_readme_section6_per_file_loc_table_matches_actual() -> None:
@@ -608,7 +642,13 @@ def test_markdown_relative_links_and_images_resolve_on_disk() -> None:
             total_links += 1
     assert total_links >= 20
     assert total_anchors >= 2
-    assert "](assets/nullspace_lora_hero.svg)" in (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    readme_md = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    assert len(readme_md.splitlines()) <= 335, f"README.md exceeds 335-line cap: {len(readme_md.splitlines())} lines"
+    for svg_name in ("nullspace_lora_hero.svg", "nullspace_lora_sft_pareto.svg", "nullspace_lora_baselines.svg", "nullspace_lora_continual_4task.svg"):
+        assert f"](assets/{svg_name})" in readme_md, f"Missing SVG link assets/{svg_name} in README.md"
+    assert all(p.suffix == ".svg" for p in (REPO_ROOT / "assets").iterdir() if p.is_file()), "assets/ must contain pure .svg files only"
+    gi_txt = (REPO_ROOT / ".gitignore").read_text(encoding="utf-8")
+    assert "launch_assets/" in gi_txt and ".sft_bench_cache/" in gi_txt
 
 
 def test_readme_pytorch_quickstart_ast_and_zero_undefined_vars() -> None:
@@ -671,11 +711,16 @@ def test_readme_shootout_and_cross_dist_tables_match_results_json() -> None:
     assert f"{numina_med:.2f}×" in sec2 and f"{numina_med:.2f}×" in mcard
     assert "4.05×" not in readme and "4.05×" not in mcard
 
-    for key in ("hf_math500_64", "nonmath_stdlib_prose_64"):
-        b = probe[key]
-        assert f"{b['kl_ratio_noaf_over_full']:.2f}×" in sec2
-        assert f"-{b['kl_reduction_pct']:.1f}%" in sec2
-        assert f"{b['median_ratio']:.2f}×" in sec2
+    probe_cu = json.loads((REPO_ROOT / "results" / "cross_dist_probe_cuda_seed137.json").read_text("utf-8"), parse_constant=_reject_nonfinite)
+    for pr in (probe, probe_cu):
+        for key in ("hf_math500_64", "nonmath_stdlib_prose_64"):
+            b = pr[key]
+            assert f"{b['kl_ratio_noaf_over_full']:.2f}×" in sec2
+            assert f"-{b['kl_reduction_pct']:.1f}%" in sec2
+            assert f"{b['median_ratio']:.2f}×" in sec2
+    for exp_sft in ("4.87×", "3.68×", "4.83×", "3.15×", "2.97×", "78.3%", "62.7%", "71.6%"):
+        assert exp_sft in sec2 and exp_sft in mcard, f"Missing {exp_sft!r} in README sec2 or MODEL_CARD"
+    assert "71.8%" not in sec2 and "71.8%" not in mcard
 
 
 def test_readme_showcase_proofs_match_new_holdout_wins_verbatim() -> None:
@@ -703,136 +748,207 @@ def test_readme_showcase_proofs_match_new_holdout_wins_verbatim() -> None:
 
 
 def test_hero_svg_valid_xml_safe_and_deterministic() -> None:
-    """Verify assets/nullspace_lora_hero.svg is LF-only, <256 KB, valid XML, XSS/CSP-safe, and byte-exact via generate_hero_chart.py --check."""
-    svg_path = REPO_ROOT / "assets" / "nullspace_lora_hero.svg"
-    assert svg_path.is_file()
+    """Verify all 4 SVGs are LF-only, <256 KB, valid XML, XSS/CSP-safe, byte-exact, and PNG stripper works."""
+    import zlib
+
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    import generate_hero_chart as ghc
+
     assert not (REPO_ROOT / "assets" / ("arm_f_" + "hero.svg")).exists()
-    raw = svg_path.read_bytes()
-    assert b"\r\n" not in raw, "CRLF detected in assets/nullspace_lora_hero.svg"
-    assert 2048 < len(raw) < 256 * 1024
-    root = ET.fromstring(raw)
-    assert root.tag.endswith("svg")
-    for elem in root.iter():
-        tag = elem.tag.split("}")[-1].lower()
-        assert tag not in {"script", "foreignobject", "iframe", "object", "embed"}, f"Unsafe SVG tag: {tag}"
-        for k, v in elem.attrib.items():
-            kl = k.split("}")[-1].lower()
-            assert not kl.startswith("on"), f"Unsafe SVG event handler attribute: {k}"
-            assert "javascript:" not in v.lower(), f"Unsafe javascript: URI in {k}"
-            if "http://" in v.lower() or "https://" in v.lower():
-                assert v == "http://www.w3.org/2000/svg", f"Unexpected external URL in SVG attribute {k}={v!r}"
-        if elem.text:
-            assert "http://" not in elem.text.lower() and "https://" not in elem.text.lower()
+    svg_names = ("nullspace_lora_hero.svg", "nullspace_lora_sft_pareto.svg", "nullspace_lora_baselines.svg", "nullspace_lora_continual_4task.svg")
+    for name in svg_names:
+        svg_path = REPO_ROOT / "assets" / name
+        assert svg_path.is_file(), f"Missing {svg_path}"
+        raw = svg_path.read_bytes()
+        assert b"\r\n" not in raw, f"CRLF detected in assets/{name}"
+        assert 2048 < len(raw) < 256 * 1024
+        root = ET.fromstring(raw)
+        assert root.tag.endswith("svg")
+        for elem in root.iter():
+            tag = elem.tag.split("}")[-1].lower()
+            assert tag not in {"script", "foreignobject", "iframe", "object", "embed"}, f"Unsafe SVG tag: {tag}"
+            for k, v in elem.attrib.items():
+                kl = k.split("}")[-1].lower()
+                assert not kl.startswith("on"), f"Unsafe SVG event handler attribute: {k}"
+                assert "javascript:" not in v.lower(), f"Unsafe javascript: URI in {k}"
+                if "http://" in v.lower() or "https://" in v.lower():
+                    assert v == "http://www.w3.org/2000/svg", f"Unexpected external URL in SVG attribute {k}={v!r}"
+            if elem.text:
+                assert "http://" not in elem.text.lower() and "https://" not in elem.text.lower()
 
     subprocess.run(
         [sys.executable, str(REPO_ROOT / "scripts" / "generate_hero_chart.py"), "--check"],
         cwd=REPO_ROOT,
         check=True,
     )
+    # Mutual exclusivity of --check and --export-png
+    bad = subprocess.run(
+        [sys.executable, str(REPO_ROOT / "scripts" / "generate_hero_chart.py"), "--check", "--export-png", "launch_assets"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert bad.returncode != 0
+
+    # Pure-stdlib PNG chunk allowlist stripper test
+    def _chunk(ctype: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + ctype + data + struct.pack(">I", zlib.crc32(ctype + data) & 0xFFFFFFFF)
+
+    fake_png = b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", b"\x00" * 13) + _chunk(b"tEXt", b"Software\x00SecretHost") + _chunk(b"IDAT", b"\x00") + _chunk(b"IEND", b"")
+    stripped = ghc.strip_png_chunks_allowlist(fake_png)
+    assert b"tEXt" not in stripped and b"SecretHost" not in stripped and b"IHDR" in stripped and b"IEND" in stripped
 
 
 def test_hero_svg_geometry_no_clip_or_collision() -> None:
-    """Conservative cross-OS bounding-box audit ensuring zero viewBox clipping, zero text-text collisions, and clean box padding."""
-    svg_path = REPO_ROOT / "assets" / "nullspace_lora_hero.svg"
-    root = ET.fromstring(svg_path.read_bytes())
-    vb = [float(v) for v in root.attrib["viewBox"].split()]
-    vb_w, vb_h = vb[2], vb[3]
+    """Conservative cross-OS bounding-box audit across ALL 4 SVGs ensuring zero viewBox clipping, zero text-text collisions, and clean box padding."""
+    for name, min_boxes in (
+        ("nullspace_lora_hero.svg", 6),
+        ("nullspace_lora_sft_pareto.svg", 2),
+        ("nullspace_lora_baselines.svg", 1),
+        ("nullspace_lora_continual_4task.svg", 5),
+    ):
+        svg_path = REPO_ROOT / "assets" / name
+        root = ET.fromstring(svg_path.read_bytes())
+        vb = [float(v) for v in root.attrib["viewBox"].split()]
+        vb_w, vb_h = vb[2], vb[3]
 
-    texts: list[tuple[str, float, float, float, float]] = []
-    rects: list[tuple[str, float, float, float, float]] = []
-    for elem in root.iter():
-        tag = elem.tag.split("}")[-1].lower()
-        if tag == "rect":
-            rx, ry = float(elem.attrib["x"]), float(elem.attrib["y"])
-            rw, rh = float(elem.attrib["width"]), float(elem.attrib["height"])
-            rects.append((elem.attrib.get("fill", ""), rx, ry, rx + rw, ry + rh))
-        elif tag == "text" and elem.text:
-            tx, ty = float(elem.attrib["x"]), float(elem.attrib["y"])
-            fs = float(elem.attrib.get("font-size", "11"))
-            fam = elem.attrib.get("font-family", "").lower()
-            bold = elem.attrib.get("font-weight", "400") in {"600", "700", "bold"}
-            cw = 0.62 if "mono" in fam else (0.60 if bold else 0.56)
-            w = len(elem.text) * fs * cw
-            anchor = elem.attrib.get("text-anchor", "start")
-            if anchor == "middle":
-                x0, x1 = tx - w / 2.0, tx + w / 2.0
-            elif anchor == "end":
-                x0, x1 = tx - w, tx
-            else:
-                x0, x1 = tx, tx + w
-            y0, y1 = ty - fs * 0.82, ty + fs * 0.22
-            assert x0 >= 10.0 and x1 <= vb_w - 10.0, f"Text horizontal clip/margin violation ({x0:.1f}..{x1:.1f} vs {vb_w}): {elem.text!r}"
-            assert y0 >= 10.0 and y1 <= vb_h - 8.0, f"Text vertical clip/margin violation ({y0:.1f}..{y1:.1f} vs {vb_h}): {elem.text!r}"
-            texts.append((elem.text, x0, y0, x1, y1))
+        texts: list[tuple[str, float, float, float, float]] = []
+        rects: list[tuple[str, float, float, float, float]] = []
+        for elem in root.iter():
+            tag = elem.tag.split("}")[-1].lower()
+            if tag == "rect":
+                rx, ry = float(elem.attrib["x"]), float(elem.attrib["y"])
+                rw, rh = float(elem.attrib["width"]), float(elem.attrib["height"])
+                rects.append((elem.attrib.get("fill", ""), rx, ry, rx + rw, ry + rh))
+            elif tag == "text" and elem.text:
+                tx, ty = float(elem.attrib["x"]), float(elem.attrib["y"])
+                fs = float(elem.attrib.get("font-size", "11"))
+                fam = elem.attrib.get("font-family", "").lower()
+                bold = elem.attrib.get("font-weight", "400") in {"600", "700", "bold"}
+                cw = 0.62 if "mono" in fam else (0.60 if bold else 0.56)
+                w = len(elem.text) * fs * cw
+                anchor = elem.attrib.get("text-anchor", "start")
+                if anchor == "middle":
+                    x0, x1 = tx - w / 2.0, tx + w / 2.0
+                elif anchor == "end":
+                    x0, x1 = tx - w, tx
+                else:
+                    x0, x1 = tx, tx + w
+                y0, y1 = ty - fs * 0.82, ty + fs * 0.22
+                assert x0 >= 10.0 and x1 <= vb_w - 10.0, f"{name} horizontal clip/margin violation ({x0:.1f}..{x1:.1f} vs {vb_w}): {elem.text!r}"
+                assert y0 >= 10.0 and y1 <= vb_h - 8.0, f"{name} vertical clip/margin violation ({y0:.1f}..{y1:.1f} vs {vb_h}): {elem.text!r}"
+                texts.append((elem.text, x0, y0, x1, y1))
 
-    for i in range(len(texts)):
-        t1, ax0, ay0, ax1, ay1 = texts[i]
-        for j in range(i + 1, len(texts)):
-            t2, bx0, by0, bx1, by1 = texts[j]
-            if ax0 < bx1 and bx0 < ax1 and ay0 < by1 and by0 < ay1:
-                raise AssertionError(f"SVG text collision: {t1!r} ({ax0:.1f},{ay0:.1f},{ax1:.1f},{ay1:.1f}) vs {t2!r} ({bx0:.1f},{by0:.1f},{bx1:.1f},{by1:.1f})")
+        for i in range(len(texts)):
+            t1, ax0, ay0, ax1, ay1 = texts[i]
+            for j in range(i + 1, len(texts)):
+                t2, bx0, by0, bx1, by1 = texts[j]
+                if ax0 < bx1 and bx0 < ax1 and ay0 < by1 and by0 < ay1:
+                    raise AssertionError(f"{name} text collision: {t1!r} ({ax0:.1f},{ay0:.1f},{ax1:.1f},{ay1:.1f}) vs {t2!r} ({bx0:.1f},{by0:.1f},{bx1:.1f},{by1:.1f})")
 
-    containers = [r for r in rects if (r[3] - r[1]) < vb_w - 50.0 and (r[4] - r[2]) >= 20.0 and r[0] in {"#FFFFFF", "#EFF6FF", "#FFF4ED"}]
-    assert len(containers) >= 6
-    for t, tx0, ty0, tx1, ty1 in texts:
-        tcx, tcy = (tx0 + tx1) / 2.0, (ty0 + ty1) / 2.0
-        for fill, rx0, ry0, rx1, ry1 in containers:
-            if rx0 <= tcx <= rx1 and ry0 <= tcy <= ry1:
-                if fill == "#FFF4ED" and not t.startswith("M3-M4"):
-                    continue
-                assert tx0 >= rx0 + 4.0 and tx1 <= rx1 - 4.0, f"Horizontal box overflow for {t!r}: [{tx0:.1f},{tx1:.1f}] in [{rx0:.1f},{rx1:.1f}]"
-                assert ty0 >= ry0 + 2.0 and ty1 <= ry1 - 2.0, f"Vertical box overflow for {t!r}: [{ty0:.1f},{ty1:.1f}] in [{ry0:.1f},{ry1:.1f}]"
+        containers = [r for r in rects if (r[3] - r[1]) < vb_w - 50.0 and (r[4] - r[2]) >= 20.0 and r[0] in {"#FFFFFF", "#EFF6FF", "#FFF4ED", "#ECFDF5"}]
+        assert len(containers) >= min_boxes, f"{name}: expected >={min_boxes} containers, got {len(containers)}"
+        for t, tx0, ty0, tx1, ty1 in texts:
+            tcx, tcy = (tx0 + tx1) / 2.0, (ty0 + ty1) / 2.0
+            for fill, rx0, ry0, rx1, ry1 in containers:
+                if rx0 <= tcx <= rx1 and ry0 <= tcy <= ry1:
+                    if fill == "#FFF4ED" and not t.startswith("M3-M4"):
+                        continue
+                    assert tx0 >= rx0 + 4.0 and tx1 <= rx1 - 4.0, f"{name} horizontal box overflow for {t!r}: [{tx0:.1f},{tx1:.1f}] in [{rx0:.1f},{rx1:.1f}]"
+                    assert ty0 >= ry0 + 2.0 and ty1 <= ry1 - 2.0, f"{name} vertical box overflow for {t!r}: [{ty0:.1f},{ty1:.1f}] in [{ry0:.1f},{ry1:.1f}]"
 
 
 def test_hero_chart_generator_zero_hardcoding(tmp_path: Path) -> None:
-    """Perturb results/ metrics in a temp copy and verify generate_hero_chart.py emits updated values with zero stale literals."""
+    """Perturb results/ metrics in a temp copy and verify BOTH SVG builders emit updated values with zero stale literals."""
     sys.path.insert(0, str(REPO_ROOT / "scripts"))
     import generate_hero_chart as ghc
 
     pert = tmp_path / "results_perturbed"
     shutil.copytree(REPO_ROOT / "results", pert)
 
-    # Perturb full ledger (seed=77, wall_sec=+5%, 63/64 anchor wins so p != 5.42e-20)
-    f_led_p = pert / "mlx_full_seed42" / "ledger.jsonl"
-    f_rows = [json.loads(ln) for ln in f_led_p.read_text("utf-8").splitlines() if ln.strip()]
-    for r in f_rows:
-        r["seed"] = 77
-        if r.get("event") == "round_complete":
-            r["wall_sec"] = float(r["wall_sec"]) * 1.05
-            r["train"]["micro_accepted"] = 3
-            r["anchor_retention"]["anchor_kl_vs_gen0"] = 0.0111
-            vals = [0.0111 + 0.0001 * i for i in range(64)]
-            vals[0] = 0.0999  # force 63/64 wins
-            r["anchor_retention"]["per_anchor_kl"] = vals
-    f_led_p.write_text("\n".join(json.dumps(r) for r in f_rows) + "\n", encoding="utf-8")
+    for full_slug, noaf_slug, seed_v, probe_fn in (
+        ("mlx_full_seed42", "mlx_no_arm_f_seed42", 77, "cross_dist_probe_v134.json"),
+        ("cuda_full_seed137", "cuda_no_arm_f_seed137", 88, "cross_dist_probe_cuda_seed137.json"),
+    ):
+        f_led_p = pert / full_slug / "ledger.jsonl"
+        f_rows = [json.loads(ln) for ln in f_led_p.read_text("utf-8").splitlines() if ln.strip()]
+        for r in f_rows:
+            r["seed"] = seed_v
+            if r.get("event") == "round_complete":
+                r["wall_sec"] = float(r["wall_sec"]) * 1.05
+                r["train"]["micro_accepted"] = 3
+                r["anchor_retention"]["anchor_kl_vs_gen0"] = 0.0111
+                vals = [0.0111 + 0.0001 * i for i in range(64)]
+                vals[0] = 0.0999
+                r["anchor_retention"]["per_anchor_kl"] = vals
+        f_led_p.write_text("\n".join(json.dumps(r) for r in f_rows) + "\n", encoding="utf-8")
 
-    # Perturb no_arm_f ledger (skips=15/25, kl=0.0555)
-    n_led_p = pert / "mlx_no_arm_f_seed42" / "ledger.jsonl"
-    n_rows = [json.loads(ln) for ln in n_led_p.read_text("utf-8").splitlines() if ln.strip()]
-    for r in n_rows:
-        r["seed"] = 77
-        if r.get("event") == "round_complete":
-            r["train"]["micro_accepted"] = 2
-            r["anchor_retention"]["anchor_kl_vs_gen0"] = 0.0555
-            r["anchor_retention"]["per_anchor_kl"] = [0.0555 + 0.0005 * i for i in range(64)]
-    n_led_p.write_text("\n".join(json.dumps(r) for r in n_rows) + "\n", encoding="utf-8")
+        n_led_p = pert / noaf_slug / "ledger.jsonl"
+        n_rows = [json.loads(ln) for ln in n_led_p.read_text("utf-8").splitlines() if ln.strip()]
+        for r in n_rows:
+            r["seed"] = seed_v
+            if r.get("event") == "round_complete":
+                r["train"]["micro_accepted"] = 2
+                r["anchor_retention"]["anchor_kl_vs_gen0"] = 0.0555
+                r["anchor_retention"]["per_anchor_kl"] = [0.0555 + 0.0005 * i for i in range(64)]
+        n_led_p.write_text("\n".join(json.dumps(r) for r in n_rows) + "\n", encoding="utf-8")
+
+        probe_p = pert / probe_fn
+        probe = json.loads(probe_p.read_text("utf-8"))
+        probe["hf_math500_64"]["kl_ratio_noaf_over_full"] = 2.5
+        probe["hf_math500_64"]["kl_reduction_pct"] = 60.0
+        probe["hf_math500_64"]["paired_wins_full_lt_noaf"] = 61
+        probe["nonmath_stdlib_prose_64"]["kl_ratio_noaf_over_full"] = 3.5
+        probe["nonmath_stdlib_prose_64"]["kl_reduction_pct"] = 71.4
+        probe["nonmath_stdlib_prose_64"]["paired_wins_full_lt_noaf"] = 62
+        probe_p.write_text(json.dumps(probe, indent=2) + "\n", encoding="utf-8")
 
     (pert / "mlx_full_seed42" / "arm_f_pz_gen0.safetensors").write_bytes(b"0" * 500_000)
-    probe_p = pert / "cross_dist_probe_v134.json"
-    probe = json.loads(probe_p.read_text("utf-8"))
-    probe["hf_math500_64"]["kl_ratio_noaf_over_full"] = 2.5
-    probe["hf_math500_64"]["kl_reduction_pct"] = 60.0
-    probe["hf_math500_64"]["paired_wins_full_lt_noaf"] = 61
-    probe["nonmath_stdlib_prose_64"]["kl_ratio_noaf_over_full"] = 3.5
-    probe["nonmath_stdlib_prose_64"]["kl_reduction_pct"] = 71.4
-    probe["nonmath_stdlib_prose_64"]["paired_wins_full_lt_noaf"] = 62
-    probe_p.write_text(json.dumps(probe, indent=2) + "\n", encoding="utf-8")
 
     svg_txt = ghc.build_hero_svg(pert)
-    for expected in ("seed-77", "500 KB", "2.5x-5.0x", "15/25", "10/25", "1.5x fewer", "63/64 wins", "61/64 wins"):
-        assert expected in svg_txt, f"Perturbed SVG missing dynamic value {expected!r}"
-    for stale in ("+0.74%", "880 KB", "9x fewer", "6.03x", "4.42x", "7.62x", "t = 7.06..10.02", "5.42e-20"):
+    for expected in ("seed-77", "seed-88", "500 KB", "2.5x-5.0x", "15/25", "10/25", "1.5x fewer", "63/64", "61/64"):
+        assert expected in svg_txt, f"Perturbed hero SVG missing dynamic value {expected!r}"
+    for stale in ("+0.74%", "880 KB", "9x fewer", "6.03x", "4.42x", "7.62x", "4.24x", "3.14x", "5.83x", "5.42e-20"):
         assert stale not in svg_txt, f"Hardcoded stale literal {stale!r} survived perturbation!"
+
+    # Also perturb SFT multiseed JSON for build_sft_pareto_svg
+    sft_p = pert / "sft_multiseed_qwen25_7b.json"
+    sft = json.loads(sft_p.read_text("utf-8"))
+    sft["stats"]["across_seed_summary"]["pareto_seed42"]["best_kl_ratio_ns_over_env"] = 0.25
+    sft["stats"]["across_seed_summary"]["kl_log_ratio_ns_vs_frozen_a"]["anchor_heldout"]["mean"] = 1.90
+    sft["stats"]["across_seed_summary"]["kl_log_ratio_ns_vs_grad_only_anchor"]["t_stat"] = 9.87
+    sft_p.write_text(json.dumps(sft) + "\n", encoding="utf-8")
+    sft_svg = ghc.build_sft_pareto_svg(pert)
+    assert "4.00x" in sft_svg and "6.69x" in sft_svg and "t=9.87" in sft_svg
+    assert "3.15x" not in sft_svg and "4.87x" not in sft_svg and "t=4.22" not in sft_svg
+
+    # Also perturb Exp A & Exp B JSONs for Figures 3 & 4
+    ea_p = pert / "sft_baselines_qwen25_7b.json"
+    ea = json.loads(ea_p.read_text("utf-8"))
+    ea["meta"]["beta_star"] = 2.5
+    ea["stats"]["s3_df2"]["ns_vs_kl_penalty"]["speed_ratio_base_over_ns"]["mean"] = 1.88
+    ea_p.write_text(json.dumps(ea) + "\n", encoding="utf-8")
+    ea_svg = ghc.build_baselines_svg(pert)
+    assert "beta*=2.5" in ea_svg and "1.88x faster" in ea_svg
+    assert "1.17x faster" not in ea_svg
+
+    import math
+
+    # Lock static Exp B Fig 4 labels & 5-bar clusters before perturbing
+    eb_orig_svg = (REPO_ROOT / "assets" / "nullspace_lora_continual_4task.svg").read_text("utf-8")
+    assert "285 q (57 subj)" in eb_orig_svg and "relaxed EM" in eb_orig_svg and "285 subj" not in eb_orig_svg
+    assert eb_orig_svg.count('width="14.0"') == 20, "Expected 5 bars x 4 clusters (20 bars) in Fig 4 Panel B"
+
+    eb_p = pert / "continual_4task_qwen25_7b.json"
+    eb = json.loads(eb_p.read_text("utf-8"))
+    eb["stats"]["eb2a_continuous_retention"]["auc_kl_log_ratio_uf_over_ns"]["mean"] = math.log(7.77)
+    eb["stats"]["eb4_diagonal_plasticity"]["overall_mean_pct"] = 91.4
+    for sk in ("42", "137", "2026"):
+        eb["seeds"][sk]["arms"]["nullspace_lora"]["evals"]["t4"]["gsm8k_retention"]["exact_match_relaxed"] = 0.812
+    eb_p.write_text(json.dumps(eb) + "\n", encoding="utf-8")
+    eb_svg = ghc.build_continual_4task_svg(pert)
+    assert "7.77x" in eb_svg and "91.4%" in eb_svg and "NS 81.2%" in eb_svg
+    assert "5.10x" not in eb_svg and "99.3%" not in eb_svg and "NS 78.3%" not in eb_svg
 
 
 def test_run_cross_dist_probe_eval_kl_sets_k_x_zero_and_handles_zero_sd(monkeypatch: pytest.MonkeyPatch) -> None:
