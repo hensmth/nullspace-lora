@@ -350,6 +350,9 @@ def test_render_paper_md_fail_closed_residue_and_table_checks(tmp_path: Path) ->
     bad_lt = good_md.replace(r"\lt 10^{-7}", "< 10^{-7}", 1)
     assert any("Raw < or >" in e for e in rpm.validate_paper_markdown(bad_lt))
 
+    bad_op = good_md + "\n$`\\operatorname{tr}(A)`$\n"
+    assert any("operatorname" in e for e in rpm.validate_paper_markdown(bad_op))
+
     bad_pipe = good_md.replace("| Method |", r"| Method \|", 1)
     assert any("Raw '\\|'" in e or "Non-uniform" in e for e in rpm.validate_paper_markdown(bad_pipe))
 

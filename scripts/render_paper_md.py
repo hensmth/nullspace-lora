@@ -353,7 +353,7 @@ def _parse_bbl(bbl_path: Path) -> tuple[dict[str, int], list[str]]:
 
 def _fix_math_bars_and_ltgt(expr: str, *, is_display: bool) -> str:
     """Apply G2 (display escapes), G3 (paired lVert/rVert & lvert/rvert), and G4 (lt/gt)."""
-    s = expr
+    s = expr.replace(r"\operatorname{", r"\mathrm{")
     if is_display:
         s = s.replace(r"\{", r"\lbrace ")
         s = s.replace(r"\}", r"\rbrace ")
@@ -1596,6 +1596,8 @@ def validate_paper_markdown(
     for m in re.finditer(r"\\begin\{([^}]+)\}", md):
         if m.group(1) not in {"aligned", "gathered"}:
             errs.append(f"Leaked \\begin{{{m.group(1)}}}")
+    if r"\operatorname" in md:
+        errs.append("Disallowed GitHub MathJax macro '\\operatorname' found (use \\mathrm)")
 
     # Headings count (exact 18, zero math in headings)
     headings = re.findall(r"^(#{1,6})\s+(.+?)\s*$", md, flags=re.M)
