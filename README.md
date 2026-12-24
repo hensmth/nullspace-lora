@@ -1,6 +1,6 @@
 # NullSpace-LoRA (`v2.0.0`)
 
-**186-LOC drop-in LoRA null-space KL-drift limiter (PyTorch/PEFT & Apple MLX) — `< 1 MiB` cache, `<= 1.08%` step overhead, `0` extra forward passes — validated across cross-architecture SFT, 4-task continual learning, 30-run online Math GRPO (`beta_KL=0`), Lean 4.36 RLVR, and ablations `3A–3E` ([8.00-page preprint PDF](https://github.com/hensmth/nullspace-lora/releases/download/v2.0.0/main_preprint.pdf) · [LaTeX](paper/body.tex)).**
+**186-LOC drop-in LoRA null-space KL-drift limiter (PyTorch/PEFT & Apple MLX) — `< 1 MiB` cache, `<= 1.08%` step overhead, `0` extra forward passes — validated across cross-architecture SFT, 4-task continual learning, 30-run online Math GRPO (`beta_KL=0`), Lean 4.36 RLVR, and ablations `3A–3E` ([Read on GitHub (PAPER.md)](PAPER.md) · [8.00-page preprint PDF](https://github.com/hensmth/nullspace-lora/releases/download/v2.0.0/main_preprint.pdf) · [LaTeX](paper/body.tex)).**
 
 [`nullspace_lora/arm_f.py`](nullspace_lora/arm_f.py) (`186` LOC, `784.0 KiB` Qwen / `896.0 KiB` Llama raw cache) projects frozen-`A` (`LoRI-D`) LoRA updates into the null space of `64` plain-text anchors, cutting held-out KL drift **`3.1×–7.6×`** across Apple MLX & NVIDIA CUDA RLVR (`64/64` wins on all `6` probes; **`4×–9×`** fewer KL skips at `+0.74%` MLX overhead) and **`4.87×` / `3.68×` / `4.83×`** on 3-seed `Qwen2.5-7B` SQL SFT (`2.97×–3.15×` LR-Pareto dominance). Against external baselines and across a 512-step 4-task continual chain, it cuts drift **`4.26×–8.27×`** vs Replay, **`1.41×–2.42×`** vs KL Penalty, **`5.10×`** on 4-task `AUC_KL`, and **`3.17×`** vs `O-LoRA` while retaining `99.3%` diagonal plasticity.
 
@@ -10,7 +10,7 @@
 | **Dual-backend online RLVR (`MLX s42` + `CUDA s137`, `384/384` wins)** | **[Section 2.1 (Online RLVR & Probes)](#21-continual-online-rlvr-and-cross-distribution-probes-mlx-s42--cuda-s137)** |
 | **3-seed `Qwen2.5-7B` SFT + LR-Pareto & External Baselines (`Exp 2` / `Exp A`)** | **[Sections 2.2–2.3](#22-3-seed-sft--lr-pareto-benchmark-qwenqwen25-7b-instruct)** ([`sft_multiseed.py`](benchmarks/sft_multiseed.py), [`baselines_sft.py`](benchmarks/baselines_sft.py)) |
 | **512-step continual 4-task chain + 3-seed `MBPP+(100)` vs `O-LoRA` (`Exp B`)** | **[Section 2.4 (4-Task Chain)](#24-512-step-continual-4-task-chain-exp-b)** ([`continual_4task.py`](benchmarks/continual_4task.py)) |
-| **`v2.0.0` Cross-Arch Suite (`Qwen2.5-7B` & `Llama-3.1-8B` SFT/CL/GRPO/3A–3E)** | **[Section 2.5 (`v2.0.0` Paper Suite)](#25-v200-cross-architecture-suite-qwen25-7b--llama-31-8b)** ([PDF](https://github.com/hensmth/nullspace-lora/releases/download/v2.0.0/main_preprint.pdf) · [LaTeX](paper/body.tex)) |
+| **`v2.0.0` Cross-Arch Suite (`Qwen2.5-7B` & `Llama-3.1-8B` SFT/CL/GRPO/3A–3E)** | **[Section 2.5 (`v2.0.0` Paper Suite)](#25-v200-cross-architecture-suite-qwen25-7b--llama-31-8b)** ([PAPER.md](PAPER.md) · [PDF](https://github.com/hensmth/nullspace-lora/releases/download/v2.0.0/main_preprint.pdf) · [LaTeX](paper/body.tex)) |
 
 ![NullSpace-LoRA Dual-Backend Held-Out KL Drift and Online RLVR Stability](assets/nullspace_lora_hero.svg)
 
@@ -20,7 +20,7 @@
 2. **One-time `7–11s` calibration on `64` plain-text anchors:** Forward `64` prompts once to build each layer's correlation-whitened bottleneck projector `P_z`, cached to an `802–917 KiB` safetensors file SHA-256-bound to frozen `A_0`.
 3. **Pre-clip + post-AdamW pullback:** Project both gradients (`g_B <- g_B @ P_z`) **and** post-AdamW weights (`B <- B_0 + (B - B_0) @ P_z`). Use `weight_decay=0.0` (on `B_0 != 0`, pass `baseline_b=B_0` to preserve `B_0 Q` even under `wd > 0`), preventing AdamW's `v_t^{-1/2}` from rotating updates off-subspace (`36.7%` raw step-1 leak -> `6.8e-8` cumulative through step `512`).
 
-*Provenance & Docs:* [`MODEL_CARD.md`](MODEL_CARD.md) (full sweeps, `5×4` `R[i,j]` matrix, Holm tables) · [`results/README.md`](results/README.md) · [`LICENSE`](LICENSE) (MIT) · [`NOTICE`](NOTICE) · [`CODE_SHA256SUMS.txt`](CODE_SHA256SUMS.txt) (`11/12` core engine files byte-reversible to `95e5d26` via [`CODE_SHA256SUMS.95e5d26.txt`](CODE_SHA256SUMS.95e5d26.txt); `v1.1.0` frozen manifest archived in [`CODE_SHA256SUMS.v1.1.0.txt`](CODE_SHA256SUMS.v1.1.0.txt)).
+*Provenance & Docs:* [`PAPER.md`](PAPER.md) · [`MODEL_CARD.md`](MODEL_CARD.md) (full sweeps, `5×4` `R[i,j]` matrix, Holm tables) · [`results/README.md`](results/README.md) · [`LICENSE`](LICENSE) (MIT) · [`NOTICE`](NOTICE) · [`CODE_SHA256SUMS.txt`](CODE_SHA256SUMS.txt) (`11/12` core engine files byte-reversible to `95e5d26` via [`CODE_SHA256SUMS.95e5d26.txt`](CODE_SHA256SUMS.95e5d26.txt); `v1.1.0` frozen manifest archived in [`CODE_SHA256SUMS.v1.1.0.txt`](CODE_SHA256SUMS.v1.1.0.txt)).
 
 ---
 
@@ -137,7 +137,7 @@ Full conference-paper campaign across `9` canonical JSONs (`results/v2_*.json`, 
 
 | Suite (`v2.0.0` Headline) | `Qwen2.5-7B-Instruct` | `Llama-3.1-8B-Instruct` | Key Structural / Systems Finding |
 |---|---|---|---|
-| **Systems Frontier** ([Fig 2](assets/fig2_systems_frontier.svg)) | `7.06s` calib (`72.7×` vs `LoRA-Null`), `802.44 KiB`, `+0.85%` OH | `11.43s` calib (`38.7×` vs `LoRA-Null`), `917.08 KiB`, `+1.08%` OH | `116×–129.5×` smaller cache than `LoRA-Null`; `1429×–1572×` smaller than `OPLoRA` |
+| **Systems Frontier** ([Fig 2](assets/fig2_systems_frontier.svg)) | `7.06s` calib (`72.7×` vs `LoRA-Null`), `802.44 KiB`, `+0.85%` OH | `11.43s` calib (`38.7×` vs `LoRA-Null`), `917.08 KiB`, `+1.08%` OH | `116.1×–129.5×` smaller cache than `LoRA-Null`; `1429×–1572×` smaller than `OPLoRA` |
 | **Step 1A SFT (`S=3`)** | `KL-256` `0.0150` (`4.41×` vs `LoRI-D`), `#1` SQL EX `70.0%` | `KL-256` `0.0134` (`4.46×` vs `LoRI-D`), `#1` IFEval prompt-strict `75.2%` | `#1` `Stdlib KL / ‖ΔW‖²` on both (`6.17e-5` Q / `8.48e-5` L; `3.13×` vs Llama `LN`) |
 | **Step 1B Continual (`S=2`)** ([Fig 3](assets/fig3_sft_continual.svg)) | **`#1` AvgTask `75.68%`** (`+1.59pp` vs `LN`), `3.13×` `AUC_KL` | **`#1` AvgTask `72.78%`** (`+3.89pp` vs `LN`, `+8.62pp` vs `OPLoRA`) | `AvgTask` = T4 4-task mean; `AvgGen` = 4 general suites; avoids `OPLoRA` Llama collapse (`64.16%`) |
 | **Step 2 Math GRPO (`S=3`)** ([Fig 4](assets/fig4_online_rlvr_grpo.svg)) | **`#1` MATH-500 `72.73%`** (greedy pass@1), `5.61×` `kl_doc_mean` vs `LoRI-D` (`p=0.0063`) | **`#1` MATH-500 `50.00%`** (greedy pass@1), `3.79×` `kl_doc_mean` vs `LoRI-D`, `#1` Stdlib | **`#1` `KL_nm / ‖ΔW‖²` on both** (`1.78×` Q / `1.35×` L vs `LN`) at `beta_KL=0` |
@@ -231,7 +231,7 @@ theorem zero_of_pow_eq_zero {R : Type*} [Ring R] [IsDomain R] (a : R) (n : ℕ)
 | Rescues discrete forgetting over 512 continual steps & stabilizes online RLVR | **Claimed** | `LoRI-D` (frozen-`A`) + `P_z` jointly rescue `AB` forgetting (`MMLU 70.4%`, `AB 71.6%`; `GSM8K-rel 81.0%`, `NS 78.3%` vs `AB 62.7%`, `UF 79.0%`, `OL 76.3%`); `P_z` over `UF` delivers `5.10× AUC_KL`, `TQA MC1 +1.33pp (p=0.0019)`, `30.9%` MMLU `cKL` cut, `format_compliant` (`97%` vs `77%`), `+1.1pp` `AVG_DISC_T4`, and `4×–9×` fewer RLVR KL skips (`1/25` vs `9/25` MLX; `3/25` vs `12/25` CUDA). |
 | Universal dominance over EWC, `s42 kl_penalty_ab`, on-policy replay, or `O-LoRA` `BWT` | **NOT claimed** | `EA-1 FALSIFIED` (EWC cut KL via `6.66×` `‖ΔB‖²` Fisher L2 shrinkage toward `B=0` while losing all SQL EX gain); `s42 kl_penalty_ab` edged `NS` on `s42` GSM8K (`0.0115` vs `0.0157` at `1.372s/step`, `20.50 GiB`, `+0.85 GiB` vs `s42 NS 19.65 GiB`); on-policy/chat replay differs from raw `fineweb-edu` CE; `EB-3 PARTIAL` (`O-LoRA` matched `BWT` & edged `TQA cKL`); `EB-1 PARTIAL` (`grad_only` close under resets). |
 | Single-task SFT discrete accuracy gap (`E2-4b`), `Gen-2+` RSI, or MLX==CUDA bitwise parity | **NOT claimed** | Exp 2 `E2-4b` is `NEUTRAL`; RLVR certified `1/25` (`mlx_full_seed42 M0 -> Gen-1`); MLX (`250`) vs CUDA (`256`) differs by BF16 kernel offset (`p=0.1460`). All causal comparisons are same-backend, same-seed. |
-| Lower raw single-task/GRPO KL than `LoRA-Null` or `p<0.05` on `S=3` Llama GRPO vs `LoRI-D` | **NOT claimed** | `LoRA-Null` attains lower raw SFT/CL/GRPO KL & Llama SFT `+5.0pp` SQL EX by shrinking `‖ΔW‖²` `1.9×–8.3×` (`7.3×` Llama SFT) at `38.7×–72.7×` slower calib; Llama GRPO Holm `p=0.0552` vs `LoRI-D` at `S=3` (OPLoRA `p=0.0265*`), while `NullSpace-LoRA` ranks #1 in `KL/‖ΔW‖²` & `MATH-500`. |
+| Lower raw single-task/GRPO KL than `LoRA-Null` or `p<0.05` on `S=3` Llama GRPO vs `LoRI-D` | **NOT claimed** | `LoRA-Null` attains lower raw SFT/CL/GRPO KL & Llama SFT `+5.0pp` SQL EX by shrinking `‖ΔW‖²` `1.4×–8.3×` (`7.3×` Llama SFT) at `38.7×–72.7×` slower calib; Llama GRPO Holm `p=0.0552` vs `LoRI-D` at `S=3` (OPLoRA `p=0.0265*`), while `NullSpace-LoRA` ranks #1 in `KL/‖ΔW‖²` & `MATH-500`. |
 
 ---
 
@@ -283,6 +283,7 @@ theorem zero_of_pow_eq_zero {R : Type*} [Ring R] [IsDomain R] (a : R) (n : ℕ)
 sha256sum -c CODE_SHA256SUMS.txt && uv sync --extra dev
 uv run --no-sync python scripts/verify_results.py --results-dir results --require-v2
 uv run --no-sync python scripts/export_paper_numbers.py --check
+uv run --no-sync python scripts/render_paper_md.py --check
 uv run --no-sync python scripts/generate_hero_chart.py --check --v2
 uv run --no-sync pytest -v tests/ -m "not live_lean"
 

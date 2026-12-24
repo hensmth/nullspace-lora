@@ -14,6 +14,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from scripts import _figure_data as fd  # noqa: E402
 from scripts import export_paper_numbers as epn  # noqa: E402
+from scripts import render_paper_md as rpm  # noqa: E402
 from scripts import verify_anon_pdf as vap  # noqa: E402
 
 
@@ -282,3 +283,95 @@ def test_table_bolding_and_zero_raw_sci_notation(tmp_path: Path) -> None:
         r"\textbf{\AblThreeENsGenDropPp}",
     ):
         assert tok in body_clean, f"Missing Table 7 regression token: {tok}"
+
+
+def test_render_paper_md_byte_exact_and_gfm_invariants() -> None:
+    """Verify PAPER.md is byte-exact, LF-only, <100 KiB, and satisfies all GFM/MathJax/anchor invariants."""
+    assert (
+        rpm.main(
+            [
+                "--paper-dir",
+                str(REPO_ROOT / "paper"),
+                "--output",
+                str(REPO_ROOT / "PAPER.md"),
+                "--check",
+            ]
+        )
+        == 0
+    )
+    raw_bytes = (REPO_ROOT / "PAPER.md").read_bytes()
+    assert not raw_bytes.startswith(b"\xef\xbb\xbf")
+    assert b"\r" not in raw_bytes
+    assert len(raw_bytes) < 100 * 1024
+    md = raw_bytes.decode("utf-8")
+    assert "Built with Llama" in md
+
+    svgs = sorted(set(re.findall(r"!\[[^\]]*\]\((assets/fig[1-6]_[^)]+\.svg)\)", md)))
+    assert len(svgs) == 6
+    for rel_svg in svgs:
+        assert (REPO_ROOT / rel_svg).is_file(), f"Missing referenced SVG: {rel_svg}"
+
+    anchors = re.findall(r'<a\s+id="([^"]+)"></a>', md)
+    assert len(anchors) == 70 and len(set(anchors)) == 70
+    for n in range(1, 49):
+        assert f'<a id="ref-{n}"></a>**[{n}]**' in md
+
+    # Exact 13 uniform GFM tables with zero raw \| inside table rows
+    tables: list[list[str]] = []
+    cur: list[str] = []
+    for ln in md.splitlines():
+        if ln.startswith("|") and ln.endswith("|"):
+            cur.append(ln)
+        elif cur:
+            tables.append(cur)
+            cur = []
+    if cur:
+        tables.append(cur)
+    assert len(tables) == 13
+    for tbl in tables:
+        assert all(r"\|" not in r for r in tbl)
+        assert len({len(r.strip("|").split("|")) for r in tbl}) == 1
+
+    # Zero leaked TeX / unexpanded macros and zero stale denylist hits on PAPER.md
+    macros = rpm._parse_macros(REPO_ROOT / "paper" / "generated_numbers.tex")
+    assert rpm.validate_paper_markdown(md, repo_root=REPO_ROOT, macro_names=set(macros)) == []
+    assert epn.check_stale_denylist(REPO_ROOT / "paper", repo_root=REPO_ROOT) == []
+
+
+def test_render_paper_md_fail_closed_residue_and_table_checks(tmp_path: Path) -> None:
+    """Verify validate_paper_markdown and check_stale_denylist fail closed on residue, CRLF, and stale tokens."""
+    good_md = (REPO_ROOT / "PAPER.md").read_text(encoding="utf-8")
+    assert rpm.validate_paper_markdown(good_md, repo_root=REPO_ROOT) == []
+
+    # Leaked macro, raw < in math, raw \| in table, PII leak, CRLF
+    bad_macro = good_md + "\nLeaked \\SysQwenPzSec here.\n"
+    assert any("Unexpanded macro" in e for e in rpm.validate_paper_markdown(bad_macro))
+
+    bad_lt = good_md.replace(r"\lt 10^{-7}", "< 10^{-7}", 1)
+    assert any("Raw < or >" in e for e in rpm.validate_paper_markdown(bad_lt))
+
+    bad_pipe = good_md.replace("| Method |", r"| Method \|", 1)
+    assert any("Raw '\\|'" in e or "Non-uniform" in e for e in rpm.validate_paper_markdown(bad_pipe))
+
+    bad_pii = good_md + "\nPath /" + "root/leak\n"
+    assert any("Banned PII" in e for e in rpm.validate_paper_markdown(bad_pii))
+
+    bad_crlf = good_md.replace("\n", "\r\n", 1)
+    assert any("CR/CRLF" in e for e in rpm.validate_paper_markdown(bad_crlf))
+
+    # --check must fail closed on CRLF copy
+    crlf_file = tmp_path / "PAPER.md"
+    crlf_file.write_bytes(good_md.replace("\n", "\r\n").encode("utf-8"))
+    assert (
+        rpm.main(["--paper-dir", str(REPO_ROOT / "paper"), "--output", str(crlf_file), "--check"])
+        == 1
+    )
+
+    # export_paper_numbers.check_stale_denylist must catch stale tokens in PAPER.md
+    fake_paper = tmp_path / "paper"
+    fake_paper.mkdir()
+    _w_utf8(tmp_path / "PAPER.md", "Stale ratio 1,120.2x and 1.28 GiB and Y. Wei.\n")
+    hits = epn.check_stale_denylist(fake_paper, repo_root=tmp_path)
+    assert any("PAPER.md" in h and "stale_cov_ratio_1120_830" in h for h in hits)
+    assert any("PAPER.md" in h and "stale_gib_1p28" in h for h in hits)
+    assert any("PAPER.md" in h and "stale_bib_authors" in h for h in hits)

@@ -41,12 +41,12 @@ def _extract_markdown_section(text: str, heading_prefix: str) -> str:
 
 
 def _github_heading_slugs(md_text: str) -> set[str]:
-    """Reproduce github-slugger heading anchors for Markdown files (stripping fenced code)."""
+    """Reproduce github-slugger heading anchors + explicit HTML <a id|name> anchors (stripping fenced code)."""
     no_code = re.sub(r"```.*?```", "", md_text, flags=re.S)
     slugs: set[str] = set()
     counts: dict[str, int] = {}
     for m in re.finditer(r"^#{1,6}\s+(.+?)\s*$", no_code, re.M):
-        raw = m.group(1)
+        raw = re.sub(r"<[^>]+>", "", m.group(1))
         raw = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", raw)
         raw = raw.replace("`", "").replace("*", "").strip().lower()
         slug = re.sub(r"[^\w\s-]", "", raw)
@@ -54,6 +54,8 @@ def _github_heading_slugs(md_text: str) -> set[str]:
         n = counts.get(slug, 0)
         counts[slug] = n + 1
         slugs.add(slug if n == 0 else f"{slug}-{n}")
+    for anchor in re.findall(r'<a\b[^>]*\b(?:id|name)=["\']([^"\']+)["\']', no_code, re.I):
+        slugs.add(anchor)
     return slugs
 
 
@@ -379,7 +381,7 @@ def test_zero_pii_zero_private_leaks_and_zero_placeholders() -> None:
         r"github[_]pat_[A-Za-z0-9_]{10,}",
         r"hf[_][A-Za-z0-9]{10,}",
         r"AI[z]a[0-9A-Za-z_-]{20,}",
-        r"sk[-][A-Za-z0-9_-]{20,}",
+        r"(?<![A-Za-z0-9])sk[-][A-Za-z0-9_-]{20,}",
         r"AK[I]A[0-9A-Z]{16}",
         r"ey[J][A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}",
         r"PRIVATE [K]EY",
@@ -405,18 +407,21 @@ def test_zero_pii_zero_private_leaks_and_zero_placeholders() -> None:
     email_rx = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
     allowed_noreply = "nullspace-lora-contributors@users.noreply.github.com"
 
+    skip_dirs = {".git", ".venv", "__pycache__", ".pytest_cache", ".ruff_cache", ".arena_cache", ".arena_core_runs", ".nullspace_lora_runs", ".sft_bench_cache", ".v2_bench_cache", "launch_assets"}
     text_exts = {".py", ".sh", ".md", ".yaml", ".yml", ".toml", ".txt", ".json", ".jsonl", ".svg", ".tex", ".bib", ".bbl", ".sty", ""}
     scanned_text = 0
     scanned_safetensors = 0
-    for fp in sorted(REPO_ROOT.rglob("*")):
-        if not fp.is_file():
-            continue
+    paper_dir = REPO_ROOT / "paper"
+    walk_files: list[Path] = []
+    for root, dirs, files in os.walk(REPO_ROOT):
+        root_p = Path(root)
+        dirs[:] = sorted(
+            d for d in dirs if d not in skip_dirs and not (root_p == paper_dir and d == "build")
+        )
+        for fn in sorted(files):
+            walk_files.append(root_p / fn)
+    for fp in sorted(walk_files):
         rel = fp.relative_to(REPO_ROOT).as_posix()
-        if any(
-            part in {".git", ".venv", "__pycache__", ".pytest_cache", ".ruff_cache", ".arena_cache", ".arena_core_runs", ".nullspace_lora_runs", ".sft_bench_cache", ".v2_bench_cache", "launch_assets"}
-            for part in fp.parts
-        ) or rel.startswith("paper/build/"):
-            continue
         if fp.suffix == ".safetensors":
             raw = fp.read_bytes()
             assert len(raw) >= 8, f"Truncated safetensors file: {rel}"
@@ -691,7 +696,7 @@ def test_markdown_relative_links_and_images_resolve_on_disk() -> None:
     """Verify every relative link, image, HTML href/src, and #anchor resolves cleanly in Markdown docs."""
     link_re = re.compile(r"!?\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
     html_re = re.compile(r"<(?:img|a)\b[^>]*\b(?:src|href)=[\"']([^\"']+)[\"']", re.I)
-    md_files = [REPO_ROOT / "README.md", REPO_ROOT / "MODEL_CARD.md", REPO_ROOT / "results" / "README.md"]
+    md_files = [REPO_ROOT / "README.md", REPO_ROOT / "PAPER.md", REPO_ROOT / "MODEL_CARD.md", REPO_ROOT / "results" / "README.md"]
     slugs_by_file = {md.resolve(): _github_heading_slugs(md.read_text(encoding="utf-8")) for md in md_files}
     total_links = 0
     total_anchors = 0
@@ -1109,6 +1114,7 @@ def test_v2_docs_svg_and_notice_parity() -> None:
     assert r"\SysLlamaOploraFileGiB" in body_tex
     for name, txt in (
         ("README.md", readme),
+        ("PAPER.md", (REPO_ROOT / "PAPER.md").read_text(encoding="utf-8")),
         ("MODEL_CARD.md", mcard),
         ("results/README.md", res_md),
         ("paper/body.tex", body_tex),
@@ -1152,19 +1158,32 @@ def test_v2_docs_svg_and_notice_parity() -> None:
     # Scoped host /root/ scan filtered by text_exts (skipping binaries, paper/build/, nullspace_lora/, tests/)
     text_exts = {".py", ".sh", ".md", ".yaml", ".yml", ".toml", ".txt", ".json", ".jsonl", ".svg", ".tex", ".bib", ".bbl", ".sty", ""}
     root_rx = re.compile(r"[/]ro" + r"ot/")
+    paper_dir = REPO_ROOT / "paper"
     scan_targets = [
         *(REPO_ROOT / d for d in ("benchmarks", "scripts", "paper", "results", "assets")),
         REPO_ROOT / "README.md",
+        REPO_ROOT / "PAPER.md",
         REPO_ROOT / "MODEL_CARD.md",
         REPO_ROOT / "NOTICE",
     ]
     for tgt in scan_targets:
-        files = [tgt] if tgt.is_file() else sorted(tgt.rglob("*"))
+        if tgt.is_file():
+            files = [tgt]
+        else:
+            files = []
+            for root, dirs, fns in os.walk(tgt):
+                root_p = Path(root)
+                dirs[:] = sorted(
+                    d for d in dirs if d != "__pycache__" and not (root_p == paper_dir and d == "build")
+                )
+                for fn in sorted(fns):
+                    files.append(root_p / fn)
+            files.sort()
         for fp in files:
             if not fp.is_file():
                 continue
             rel = fp.relative_to(REPO_ROOT).as_posix()
-            if "__pycache__" in fp.parts or rel.startswith("paper/build/") or fp.suffix not in text_exts:
+            if fp.suffix not in text_exts:
                 continue
             txt = fp.read_text(encoding="utf-8")
             assert root_rx.search(txt) is None, f"Hardcoded host path found in {rel}"

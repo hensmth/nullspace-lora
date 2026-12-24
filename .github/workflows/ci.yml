@@ -44,10 +44,12 @@ jobs:
           uv run --no-sync python benchmarks/v2_ablations.py --help > /dev/null
           uv run --no-sync python benchmarks/v2_watchdog.py --help > /dev/null
           uv run --no-sync python scripts/generate_paper_figures.py --help > /dev/null
+          uv run --no-sync python scripts/render_paper_md.py --help > /dev/null
           uv run --no-sync python scripts/verify_anon_pdf.py --help > /dev/null
-      - name: Verify deterministic paper macros & all 10 SVGs
+      - name: Verify deterministic paper macros, PAPER.md & all 10 SVGs
         run: |
           uv run --no-sync python scripts/export_paper_numbers.py --check
+          uv run --no-sync python scripts/render_paper_md.py --check
           uv run --no-sync python scripts/generate_hero_chart.py --check --v2
       - name: Bash syntax & --help safety check
         run: |
@@ -104,7 +106,7 @@ jobs:
           with tarfile.open(sdists[0], "r:gz") as tf:
               snames = tf.getnames()
           assert any(n.endswith("/nullspace_lora/arm_f.py") for n in snames)
-          assert not any(".sft_bench_cache" in n or ".v2_bench_cache" in n or "launch_assets" in n or "/paper/" in n or "raw_shards" in n or "__pycache__" in n or n.endswith((".png", ".pdf", ".pyc", ".aux", ".log", ".blg")) for n in snames), "Found cache/paper/PNG/PDF/pyc/TeX build files inside sdist!"
+          assert not any(".sft_bench_cache" in n or ".v2_bench_cache" in n or "launch_assets" in n or "/paper/" in n or n.endswith("/PAPER.md") or "raw_shards" in n or "__pycache__" in n or n.endswith((".png", ".pdf", ".pyc", ".aux", ".log", ".blg")) for n in snames), "Found cache/paper/PAPER.md/PNG/PDF/pyc/TeX build files inside sdist!"
           print("WHEEL_AND_SDIST_OK", whls[0].name, sdists[0].name)
           PY
           uv venv --python 3.12 /tmp/nsl-whl-venv
@@ -150,7 +152,7 @@ jobs:
           skipped = sum(int(ts.attrib.get("skipped", 0)) for ts in suites)
           failures = sum(int(ts.attrib.get("failures", 0)) + int(ts.attrib.get("errors", 0)) for ts in suites)
           print(f"JUNIT tests={tests} failures={failures} skipped={skipped}")
-          assert tests >= 105 and failures == 0 and skipped == 0
+          assert tests >= 107 and failures == 0 and skipped == 0
           PY
       - name: Run standalone NullSpace-LoRA PyTorch & MLX/NumPy smoke demos
         run: |

@@ -105,7 +105,7 @@ GLOBAL_STALE_DENYLIST: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"wei2025"
             r"oplora|tang2025"
             r"loranull|Wei,\s*Yuhang|Dong,\s*Yongqi|Wang,\s*Jiaming"
-            r"|\b(?:Y\.~?Wei|Y\.~?Dong|J\.~?Wang)\b"
+            r"|\b(?:Y\.[\s~]*Wei|Y\.[\s~]*Dong|J\.[\s~]*Wang)\b"
         ),
     ),
     (
@@ -216,7 +216,7 @@ def check_stale_denylist(paper_dir: Path, repo_root: Path | None = None) -> list
                 _scan(fp, rules, strip_tex=strip_tex)
 
     if repo_root is not None:
-        for rel_doc in ("README.md", "MODEL_CARD.md", "results/README.md", "NOTICE"):
+        for rel_doc in ("README.md", "PAPER.md", "MODEL_CARD.md", "results/README.md", "NOTICE"):
             fp = repo_root / rel_doc
             if fp.is_file():
                 _scan(fp, GLOBAL_STALE_DENYLIST, strip_tex=False)
