@@ -33,13 +33,22 @@ jobs:
         run: uv sync --extra dev
       - name: Ruff lint
         run: uv run --no-sync ruff check nullspace_lora tests examples scripts benchmarks
-      - name: Zero-torch benchmark CLI --help checks (Exp 2, Exp A, Exp B)
+      - name: Zero-torch benchmark & paper CLI --help checks
         run: |
           uv run --no-sync python benchmarks/sft_multiseed.py --help > /dev/null
           uv run --no-sync python benchmarks/baselines_sft.py --help > /dev/null
           uv run --no-sync python benchmarks/continual_4task.py --help > /dev/null
-      - name: Verify all 4 deterministic SVGs
-        run: uv run --no-sync python scripts/generate_hero_chart.py --check
+          uv run --no-sync python benchmarks/v2_shootout.py --help > /dev/null
+          uv run --no-sync python benchmarks/v2_sft_continual.py --help > /dev/null
+          uv run --no-sync python benchmarks/v2_rlvr_grpo.py --help > /dev/null
+          uv run --no-sync python benchmarks/v2_ablations.py --help > /dev/null
+          uv run --no-sync python benchmarks/v2_watchdog.py --help > /dev/null
+          uv run --no-sync python scripts/generate_paper_figures.py --help > /dev/null
+          uv run --no-sync python scripts/verify_anon_pdf.py --help > /dev/null
+      - name: Verify deterministic paper macros & all 10 SVGs
+        run: |
+          uv run --no-sync python scripts/export_paper_numbers.py --check
+          uv run --no-sync python scripts/generate_hero_chart.py --check --v2
       - name: Bash syntax & --help safety check
         run: |
           bash -n scripts/reproduce.sh scripts/setup_lean.sh scripts/colab_quickstart.sh
@@ -95,7 +104,7 @@ jobs:
           with tarfile.open(sdists[0], "r:gz") as tf:
               snames = tf.getnames()
           assert any(n.endswith("/nullspace_lora/arm_f.py") for n in snames)
-          assert not any(".sft_bench_cache" in n or "launch_assets" in n or "__pycache__" in n or n.endswith((".png", ".pyc")) for n in snames), "Found cache/PNG/pyc inside sdist!"
+          assert not any(".sft_bench_cache" in n or ".v2_bench_cache" in n or "launch_assets" in n or "/paper/" in n or "raw_shards" in n or "__pycache__" in n or n.endswith((".png", ".pdf", ".pyc", ".aux", ".log", ".blg")) for n in snames), "Found cache/paper/PNG/PDF/pyc/TeX build files inside sdist!"
           print("WHEEL_AND_SDIST_OK", whls[0].name, sdists[0].name)
           PY
           uv venv --python 3.12 /tmp/nsl-whl-venv
@@ -141,7 +150,7 @@ jobs:
           skipped = sum(int(ts.attrib.get("skipped", 0)) for ts in suites)
           failures = sum(int(ts.attrib.get("failures", 0)) + int(ts.attrib.get("errors", 0)) for ts in suites)
           print(f"JUNIT tests={tests} failures={failures} skipped={skipped}")
-          assert tests >= 53 and failures == 0 and skipped == 0
+          assert tests >= 105 and failures == 0 and skipped == 0
           PY
       - name: Run standalone NullSpace-LoRA PyTorch & MLX/NumPy smoke demos
         run: |
@@ -187,10 +196,12 @@ jobs:
           loss.backward()
           gr = arm_f.project_lora_b_grads(m, loaded)
           assert 0.0 < gr < 1.0, f"Expected non-trivial grad projection ratio, got {gr}"
+          assert arm_f.project_lora_b_grads(m, loaded, return_ratio=False) == 1.0
           with torch.no_grad():
               m.lora_B.weight.add_(0.01)
           ret = arm_f.project_lora_b_step(m, loaded)
           assert 0.0 <= ret <= 1.0001
+          assert arm_f.project_lora_b_step(m, loaded, return_ratio=False) == 1.0
           print("DROPIN_OK", tuple(p_z.shape), meta["null_dims"], gr, a0_sha[:12])
           PY
 
@@ -214,7 +225,7 @@ jobs:
           IS_PRIVATE="$(gh api "repos/${{ github.repository }}" --jq .private)"
           if [ "$IS_PRIVATE" = "false" ]; then
             NULLSPACE_LORA_SKIP_LEAN=1 NULLSPACE_LORA_SKIP_TESTS=1 bash scripts/reproduce.sh setup
-            uv run --no-sync python scripts/verify_results.py --results-dir results --require-data
+            uv run --no-sync python scripts/verify_results.py --results-dir results --require-data --require-v2
             rm -rf .arena_cache
           elif gh release view v1.0.0 --repo "${{ github.repository }}" --json isDraft,assets \
               --jq '(.isDraft == false) and ([.assets[].name] | index("nullspace-lora-data-v1.0.tar.gz") != null)' \
@@ -224,11 +235,11 @@ jobs:
             NULLSPACE_LORA_SKIP_LEAN=1 NULLSPACE_LORA_SKIP_TESTS=1 \
               NULLSPACE_LORA_DATA_URL="/tmp/nsl-ci-data/nullspace-lora-data-v1.0.tar.gz" \
               bash scripts/reproduce.sh setup
-            uv run --no-sync python scripts/verify_results.py --results-dir results --require-data
+            uv run --no-sync python scripts/verify_results.py --results-dir results --require-data --require-v2
             rm -rf .arena_cache /tmp/nsl-ci-data
           else
             echo "Private repo without published v1.0.0 data asset — running Tier-1 verification."
-            uv run --no-sync python scripts/verify_results.py --results-dir results
+            uv run --no-sync python scripts/verify_results.py --results-dir results --require-v2
           fi
           test -z "$(git status --porcelain)"
 

@@ -11,6 +11,11 @@
 LICENSE text eol=lf
 NOTICE text eol=lf
 *.svg text eol=lf
+*.tex text eol=lf
+*.bib text eol=lf
+*.bbl text eol=lf
+*.sty text eol=lf
+*.pdf binary
 *.png binary
 *.safetensors binary
 *.tar.gz binary

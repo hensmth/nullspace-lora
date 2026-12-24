@@ -1,0 +1,98 @@
+% nsl_preprint.sty -- Clean 5.5in x 9in 10pt conference-style layout (mathptmx)
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{styles/nsl_preprint}[2026/12/24 NullSpace-LoRA Preprint and Anonymous Style]
+
+\newif\ifnslanon
+\nslanonfalse
+\DeclareOption{anon}{\nslanontrue}
+\DeclareOption{preprint}{\nslanonfalse}
+\ProcessOptions\relax
+
+\RequirePackage[letterpaper,textwidth=5.5in,textheight=9.0in,top=1.0in,centering]{geometry}
+\RequirePackage{mathptmx}
+\RequirePackage[T1]{fontenc}
+\RequirePackage[utf8]{inputenc}
+\RequirePackage{microtype}
+\RequirePackage{amsmath,amssymb,amsthm}
+\RequirePackage{booktabs}
+\RequirePackage{graphicx}
+\RequirePackage{xcolor}
+\RequirePackage{enumitem}
+\RequirePackage[numbers,sort&compress]{natbib}
+\RequirePackage[font=small,skip=2pt]{caption}
+\RequirePackage{hyperref}
+
+\ifdefined\pdfinfoomitdate\pdfinfoomitdate=1\fi
+\ifdefined\pdfsuppressptexinfo\pdfsuppressptexinfo=-1\fi
+\ifdefined\pdftrailerid\pdftrailerid{}\fi
+
+\definecolor{nslblue}{RGB}{29,78,216}
+\definecolor{nslslate}{RGB}{51,65,85}
+
+\ifnslanon
+  \hypersetup{
+    colorlinks=true,
+    linkcolor=nslblue,
+    citecolor=nslblue,
+    urlcolor=nslblue,
+    pdftitle={NullSpace-LoRA: Rank-r Right-Null-Space Projection and Post-Step Pullback for Drift-Limited Adaptation},
+    pdfauthor={Anonymous},
+    pdfcreator={LaTeX},
+    pdfproducer={pdfTeX}
+  }
+\else
+  \hypersetup{
+    colorlinks=true,
+    linkcolor=nslblue,
+    citecolor=nslblue,
+    urlcolor=nslblue,
+    pdftitle={NullSpace-LoRA: Rank-r Right-Null-Space Projection and Post-Step Pullback for Drift-Limited Adaptation},
+    pdfauthor={NullSpace-LoRA Contributors},
+    pdfcreator={LaTeX},
+    pdfproducer={pdfTeX}
+  }
+\fi
+
+% Locked float parameters
+\renewcommand{\topfraction}{0.85}
+\renewcommand{\bottomfraction}{0.45}
+\renewcommand{\textfraction}{0.15}
+\renewcommand{\floatpagefraction}{0.80}
+\setcounter{topnumber}{2}
+\setcounter{bottomnumber}{2}
+\setcounter{totalnumber}{3}
+
+\setlength{\parskip}{1.0pt}
+\setlength{\parindent}{0pt}
+\setlength{\abovecaptionskip}{1.5pt}
+\setlength{\belowcaptionskip}{0.5pt}
+\setlength{\textfloatsep}{3.8pt plus 0.8pt minus 0.8pt}
+\setlength{\floatsep}{3.5pt plus 0.8pt minus 0.8pt}
+\setlength{\intextsep}{4.0pt plus 0.8pt minus 0.8pt}
+
+% Tight NeurIPS/ICLR-style section and paragraph spacing
+\renewcommand\section{\@startsection{section}{1}{\z@}{-1.2ex plus -0.3ex minus -0.2ex}{0.4ex plus 0.1ex}{\normalfont\large\bfseries}}
+\renewcommand\subsection{\@startsection{subsection}{2}{\z@}{-1.0ex plus -0.25ex minus -0.15ex}{0.35ex plus 0.1ex}{\normalfont\normalsize\bfseries}}
+\renewcommand\paragraph{\@startsection{paragraph}{4}{\z@}{0.45ex plus 0.15ex minus 0.1ex}{-0.65em}{\normalfont\normalsize\bfseries}}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}{Proposition}
+\newtheorem{lemma}{Lemma}
+\newtheorem{remark}{Remark}
+
+\newcommand{\nslmaketitle}[1]{%
+  \begin{center}
+    {\Large\bfseries #1\par}
+    \vspace{0.55em}
+    \ifnslanon
+      {\normalsize\bfseries Anonymous Authors}\\[0.2em]
+      {\small\color{nslslate} Paper under double-blind review}
+    \else
+      {\normalsize\bfseries NullSpace-LoRA Contributors}\\[0.2em]
+      {\small\color{nslslate} Preprint $\cdot$ Code \& Audited Artifacts: \url{https://github.com/hensmth/nullspace-lora}}
+    \fi
+  \end{center}
+  \vspace{0.35em}
+  \hrule height 0.6pt
+  \vspace{0.55em}
+}

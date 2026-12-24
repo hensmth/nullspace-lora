@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 470" width="1120" height="470" role="img" aria-label="Fig 3: Cross-Architecture 4-Task Continual Frontier (S=2, T1-T4)">
+  <rect x="0" y="0" width="1120" height="470" rx="12" fill="#F8FAFC" stroke="#D0D7DE" stroke-width="1"/>
+  <text x="28" y="36" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18" font-weight="700" fill="#0F172A">Fig 3: Cross-Architecture 4-Task Continual Frontier (S=2, T1-T4)</text>
+  <text x="28" y="56" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" fill="#475569">NullSpace-LoRA achieves #1 AvgTask on Qwen2.5-7B (75.68%) and Llama-3.1-8B (72.78%) at 3.13x / 3.08x lower AUC-KL than LoRI-D.</text>
+  <rect x="24.0" y="74.0" width="524.0" height="368.0" rx="8" fill="#FFFFFF" stroke="#D0D7DE" stroke-width="1"/>
+  <text x="40.0" y="98.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#0F172A">(a) Qwen2.5-7B 4-Task Continual (S=2)</text>
+  <text x="532.0" y="98.0" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="400" fill="#475569">T4 AvgTask (%)</text>
+  <line x1="82.0" y1="379.2" x2="522.0" y2="379.2" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="74.0" y="383.2" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="400" fill="#475569">73.5%</text>
+  <line x1="82.0" y1="291.2" x2="522.0" y2="291.2" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="74.0" y="295.2" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="400" fill="#475569">74.5%</text>
+  <line x1="82.0" y1="203.2" x2="522.0" y2="203.2" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="74.0" y="207.2" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="400" fill="#475569">75.5%</text>
+  <line x1="82.0" y1="141.6" x2="522.0" y2="141.6" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="74.0" y="145.6" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="400" fill="#475569">76.2%</text>
+  <line x1="82.0" y1="124.0" x2="82.0" y2="388.0" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="82.0" y="406.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="400" fill="#475569">0.00</text>
+  <line x1="165.8" y1="124.0" x2="165.8" y2="388.0" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="165.8" y="406.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="400" fill="#475569">0.02</text>
+  <line x1="249.6" y1="124.0" x2="249.6" y2="388.0" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="249.6" y="406.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="400" fill="#475569">0.04</text>
+  <line x1="333.4" y1="124.0" x2="333.4" y2="388.0" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="333.4" y="406.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="400" fill="#475569">0.06</text>
+  <line x1="417.2" y1="124.0" x2="417.2" y2="388.0" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="417.2" y="406.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="400" fill="#475569">0.08</text>
+  <line x1="501.0" y1="124.0" x2="501.0" y2="388.0" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="501.0" y="406.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="400" fill="#475569">0.10</text>
+  <line x1="82.0" y1="388.0" x2="522.0" y2="388.0" stroke="#0F172A" stroke-width="1.2"/>
+  <line x1="82.0" y1="124.0" x2="82.0" y2="388.0" stroke="#0F172A" stroke-width="1.2"/>
+  <text x="302.0" y="426.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#475569">Continual AUC-KL (Lower Better)</text>
+  <circle cx="195.4" cy="187.5" r="7" fill="#0072B2" stroke="#FFFFFF" stroke-width="1.5"/>
+  <text x="205.4" y="179.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#0072B2">NullSpace-LoRA</text>
+  <circle cx="127.1" cy="327.2" r="5.5" fill="#009E73" stroke="#FFFFFF" stroke-width="1.5"/>
+  <text x="137.1" y="341.2" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#009E73">LoRA-Null</text>
+  <circle cx="294.9" cy="241.0" r="5.5" fill="#0284C7" stroke="#FFFFFF" stroke-width="1.5"/>
+  <text x="304.9" y="255.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#0284C7">O-LoRA</text>
+  <circle cx="436.6" cy="208.6" r="5.5" fill="#D55E00" stroke="#FFFFFF" stroke-width="1.5"/>
+  <text x="426.6" y="198.6" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#D55E00">LoRI-D</text>
+  <circle cx="466.2" cy="237.2" r="5.5" fill="#64748B" stroke="#FFFFFF" stroke-width="1.5"/>
+  <text x="456.2" y="251.2" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#64748B">LoRI-S</text>
+  <circle cx="429.8" cy="272.0" r="5.5" fill="#E69F00" stroke="#FFFFFF" stroke-width="1.5"/>
+  <text x="419.8" y="290.0" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#E69F00">OPLoRA</text>
+  <rect x="572.0" y="74.0" width="524.0" height="368.0" rx="8" fill="#FFFFFF" stroke="#D0D7DE" stroke-width="1"/>
+  <text x="588.0" y="98.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#0F172A">(b) Llama-3.1-8B 4-Task Continual (S=2)</text>
+  <text x="1080.0" y="98.0" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="400" fill="#475569">T4 AvgTask (%)</text>
+  <line x1="630.0" y1="355.8" x2="1070.0" y2="355.8" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="622.0" y="359.8" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="400" fill="#475569">64%</text>
+  <line x1="630.0" y1="291.4" x2="1070.0" y2="291.4" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="622.0" y="295.4" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="400" fill="#475569">67%</text>
+  <line x1="630.0" y1="227.0" x2="1070.0" y2="227.0" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="622.0" y="231.0" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="400" fill="#475569">70%</text>
+  <line x1="630.0" y1="162.6" x2="1070.0" y2="162.6" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="622.0" y="166.6" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="400" fill="#475569">73%</text>
+  <line x1="630.0" y1="124.0" x2="630.0" y2="388.0" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="630.0" y="406.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="400" fill="#475569">0.00</text>
+  <line x1="716.3" y1="124.0" x2="716.3" y2="388.0" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="716.3" y="406.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="400" fill="#475569">0.02</text>
+  <line x1="802.5" y1="124.0" x2="802.5" y2="388.0" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="802.5" y="406.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="400" fill="#475569">0.04</text>
+  <line x1="888.8" y1="124.0" x2="888.8" y2="388.0" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="888.8" y="406.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="400" fill="#475569">0.06</text>
+  <line x1="975.1" y1="124.0" x2="975.1" y2="388.0" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="975.1" y="406.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="400" fill="#475569">0.08</text>
+  <line x1="1061.4" y1="124.0" x2="1061.4" y2="388.0" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="1061.4" y="406.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="400" fill="#475569">0.10</text>
+  <line x1="630.0" y1="388.0" x2="1070.0" y2="388.0" stroke="#0F172A" stroke-width="1.2"/>
+  <line x1="630.0" y1="124.0" x2="630.0" y2="388.0" stroke="#0F172A" stroke-width="1.2"/>
+  <text x="850.0" y="426.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#475569">Continual AUC-KL (Lower Better)</text>
+  <circle cx="755.4" cy="167.3" r="7" fill="#0072B2" stroke="#FFFFFF" stroke-width="1.5"/>
+  <text x="765.4" y="155.3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#0072B2">NullSpace-LoRA</text>
+  <circle cx="769.8" cy="174.2" r="5.5" fill="#64748B" stroke="#FFFFFF" stroke-width="1.5"/>
+  <text x="781.8" y="178.2" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#64748B">LoRI-S</text>
+  <circle cx="763.4" cy="192.0" r="5.5" fill="#0284C7" stroke="#FFFFFF" stroke-width="1.5"/>
+  <text x="775.4" y="210.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#0284C7">O-LoRA</text>
+  <circle cx="664.9" cy="250.7" r="5.5" fill="#009E73" stroke="#FFFFFF" stroke-width="1.5"/>
+  <text x="674.9" y="266.7" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#009E73">LoRA-Null</text>
+  <circle cx="1015.9" cy="188.1" r="5.5" fill="#D55E00" stroke="#FFFFFF" stroke-width="1.5"/>
+  <text x="1005.9" y="178.1" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#D55E00">LoRI-D</text>
+  <circle cx="868.5" cy="352.3" r="5.5" fill="#E69F00" stroke="#FFFFFF" stroke-width="1.5"/>
+  <text x="880.5" y="358.3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#E69F00">OPLoRA</text>
+</svg>

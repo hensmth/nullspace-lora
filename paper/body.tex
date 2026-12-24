@@ -1,0 +1,556 @@
+\begin{document}
+
+\nslmaketitle{NullSpace-LoRA: Rank-$r$ Right-Null-Space Projection and Post-Step Pullback for Drift-Limited Adaptation}
+
+\begin{abstract}
+Low-rank adaptation (LoRA) is widely used for supervised fine-tuning (SFT), continual learning (CL), and online reinforcement learning with verifiable rewards (RLVR), yet unconstrained updates still induce severe off-domain distributional drift.
+Existing null-space adapters either factorize high-dimensional $d_{\mathrm{in}}\times d_{\mathrm{in}}$ activation covariances (LoRA-Null) or project against $d_{\mathrm{out}}\times d_{\mathrm{in}}$ weight singular subspaces (OPLoRA), incurring minutes of calibration, $100\text{ MiB}$--$\SysLlamaOploraFileGiB\text{ GiB}$ projector caches, plasticity starvation, or inability to switch protection domains on an existing adapter ($B_0 \neq 0$).
+We introduce \textbf{NullSpace-LoRA}, a \SysArmFLoc-LOC drop-in right-null-space constraint operating entirely inside the tiny $r\times r$ frozen-$A$ latent space ($Z = X A_0^\top$).
+First, we prove that gradient-only projection under AdamW suffers an unavoidable off-subspace leakage governed by a \emph{Grothendieck arcsin law} (squared-energy Haar limit $\TheoryHaarEnergyPct\%$, large-$d_{\mathrm{out}}$ matrix RMS Frobenius norm limit $\TheoryHaarUniversal\%$; matching empirical step-1 leakage within $\TheoryQwenAbsRelErrPct\%$ on Qwen2.5-7B and $\TheoryLlamaAbsRelErrPct\%$ on Llama-3.1-8B on s42, and $\le 0.32\%$ across all 6 seeds) and resolve it to machine precision ($<10^{-7}$) via exact post-step delta pullback $B \leftarrow B_0 + (B - B_0) P_z$.
+Second, on an RTX 5090 across Qwen2.5-7B and Llama-3.1-8B, calibrating $P_z$ takes $\SysQwenPzSec\text{ s}$--$\SysLlamaPzSec\text{ s}$ ($\SysLlamaSpeedupLnC\times$--$\SysQwenSpeedupLnC\times$ faster than LoRA-Null at $C{=}128$), stores $\SysQwenPzFileKiB$--$\SysLlamaPzFileKiB\text{ KiB}$ ($\SysLlamaCacheRatioLn\times$--$\SysQwenCacheRatioLn\times$ smaller than LoRA-Null, $\SysLlamaCacheRatioOp\times$--$\SysQwenCacheRatioOp\times$ smaller than OPLoRA), and adds $\le \SysLlamaMicroCausalPct\%$ step overhead in a palindromic \texttt{[A,B,C,C,B,A]}$\times 6$ microbenchmark.
+Third, across single-task SFT ($S{=}3$), 4-task continual learning ($S{=}2$), online Lean 4.36.0 RLVR (Apple MLX and CUDA BF16), and 30-run online Math GRPO ($S{=}3$, $\beta_{\mathrm{KL}}{=}0$), NullSpace-LoRA achieves $\#1$ continual \textsc{AvgTask} on both models ($\STwoQwenNullSpaceAvgTask\%$, $\STwoLlamaNullSpaceAvgTask\%$), $\#1$ online GRPO \textsc{MATH-500} ($\GrpoQwenNullSpaceMath\%$, $\GrpoLlamaNullSpaceMath\%$) and $\#1$ displacement-normalized OOD selectivity ($\mathrm{KL}_{\text{non-math}}/\|\Delta W\|_F^2$) on both models, and $\LeanOneMlxNormRatio\times$/$\LeanOneCudaNormRatio\times$ normalized KL reduction in formal theorem proving while enabling post-hoc $B_0 \neq 0$ anchor switching where single-adapter LoRA-Null drops by $\AblThreeELnReinitDropAbsPp\text{ pp}$.
+\end{abstract}
+
+\section{Introduction}
+\label{sec:intro}
+
+Parameter-efficient fine-tuning via LoRA~\citep{hu2022lora} reduces optimizer memory and mitigates forgetting relative to full fine-tuning~\citep{biderman2024lora}, yet multi-task SFT, continual adaptation, and online RLVR~\citep{shao2024deepseekmath,guo2025deepseekr1,xin2025deepseekprover} still trigger substantial KL divergence on general capabilities outside the target domain.
+In online RLVR, standard remedies add a live reference-model KL penalty ($\beta_{\mathrm{KL}} > 0$)~\citep{ouyang2022instructgpt,schulman2017ppo}, doubling forward compute and memory pressure, or mix replay buffers that scale poorly across shifting domains.
+
+Subspace-constrained adapters offer a geometric alternative without reference models at training time.
+LoRI~\citep{zhang2025lori} freezes a random projection $A_0$ (LoRI-D) and optionally masks $B$ (LoRI-S); O-LoRA~\citep{wang2023olora} orthogonalizes sequential task subspaces; OPLoRA~\citep{xiong2026oplora} projects updates away from the top-$k$ singular subspaces of pretrained weights $W_0$; and LoRA-Null~\citep{tang2026loranull} constructs $A_0$ directly in the input null space of $d_{\mathrm{in}} \times d_{\mathrm{in}}$ activation covariances $\Sigma_X$.
+While effective on isolated benchmarks, these designs leave three fundamental gaps:
+\begin{enumerate}[leftmargin=1.3em,itemsep=1pt,topsep=2pt]
+\item \textbf{Adaptive-optimizer leakage.} Prior orthogonal-gradient methods~\citep{farajtabar2020ogd,saha2021gpm,wang2021adamnscl} project gradients $g \mapsto P g$, overlooking that coordinate-wise AdamW normalization~\citep{kingma2015adam,loshchilov2019adamw} rotates $P g$ back into the forbidden subspace on the very first step.
+\item \textbf{Calibration and memory walls.} Input-space null-space methods require $O(d_{\mathrm{in}}^3)$ eigendecompositions over hundreds of layers ($\SysLlamaLnCOneTwoEightSec$--$\SysQwenLnCOneTwoEightSec\text{ s}$ and $>100\text{ MiB}$ caches for LoRA-Null; $>1.2\text{ GiB}$ weight SVDs for OPLoRA) and frequently over-constrain plasticity during continual learning.
+\item \textbf{Structural impossibility on adapted checkpoints ($B_0 \neq 0$).} Re-initializing $A_0$ to a new domain's null space overwrites the row space of an existing learned adapter $B_0 A_0$, destroying prior task knowledge when switching anchor domains mid-lifecycle.
+\end{enumerate}
+
+We resolve all three issues in \textbf{NullSpace-LoRA}. Instead of factoring $d_{\mathrm{in}}\times d_{\mathrm{in}}$ covariances or modifying $A_0$, we freeze $A_0$ (as in LoRI-D~\citep{zhang2025lori} and asymmetric LoRA~\citep{zhu2024asymmetry,kopiczko2024vera}) and form the $r \times r$ latent Gram matrix $G_Z = Z^\top Z$ of projected anchor activations $Z = X A_0^\top$ in FP64.
+Blocking only the top-$k$ whitened modes of $G_Z$ (via $C_Z$, $k \le \lfloor \text{max\_block\_frac}\cdot r \rfloor$) yields a symmetric $r\times r$ idempotent projector $P_z$ whose exact right-multiplication preserves $A_0$, takes $\sim 7$--$11\text{ s}$ to calibrate, occupies $<1\text{ MiB}$, and enforces invariance through \emph{both} pre-step gradient projection and post-step delta pullback $B \leftarrow B_0 + (B - B_0)P_z$.
+Figure~\ref{fig:mechanism} illustrates our central theoretical diagnosis and its elimination across 4 sequential tasks.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.78\textwidth]{figures/fig1_mechanism_arcsin.pdf}
+  \caption{\textbf{Mechanism and Theorem~\ref{thm:arcsin} verification.} \textbf{(a)} On step~1 of AdamW (s42), coordinate-wise $\operatorname{sign}(\cdot)$ normalization leaks $\TheoryQwenEmpPct\%$ (Qwen2.5-7B) and $\TheoryLlamaEmpPct\%$ (Llama-3.1-8B) of update Frobenius norm into the blocked subspace, matching Theorem~\ref{thm:arcsin} within $\TheoryQwenAbsRelErrPct\%$--$\TheoryLlamaAbsRelErrPct\%$ (universal Haar limit $\TheoryHaarUniversal\%$). \textbf{(b)} Across 4 continual tasks (Ablation~3D), gradient-only projection retains $\AblThreeDGradOnlyPersistTOne\%\to\AblThreeDGradOnlyPersistTFour\%$ leak (persistent AdamW) and $\AblThreeDGradOnlyResetTFour\%$ (reset), whereas post-step pullback holds cumulative leak to $\AblThreeDFullPullbackTFour$ ($<10^{-7}$).}
+  \label{fig:mechanism}
+\end{figure}
+
+\section{Method and Theoretical Analysis}
+\label{sec:method}
+
+Consider a frozen linear layer $W_0 \in \mathbb{R}^{d_{\mathrm{out}}\times d_{\mathrm{in}}}$ augmented by a LoRA adapter $s B A_0$ with fixed $A_0 \in \mathbb{R}^{r \times d_{\mathrm{in}}}$, trainable $B \in \mathbb{R}^{d_{\mathrm{out}}\times r}$ initialized at $B_0$ (either $0$ or a previously trained adapter), scaling $s = \alpha/r$, and incremental update $\Delta W = s \Delta B A_0$ where $\Delta B = B - B_0$.
+Given a small unlabeled anchor corpus $\mathcal{D}_{\mathrm{anc}}$ of $k_x$ documents (default $k_x{=}64$ FineWeb-Edu~\citep{penedo2024fineweb} passages), a single no-grad forward pass collects latent projections $z_t = A_0 x_t \in \mathbb{R}^r$ at every adapted module and accumulates the uncentered FP64 Gram matrix $G_Z = \sum_{t=1}^{N} z_t z_t^\top \in \mathbb{R}^{r \times r}$.
+Because $z_t = A_0 x_t$, $G_Z = N A_0 \Sigma_X A_0^\top$ requires only $O(N r^2 + r^3)$ FLOPs and $O(r^2)$ memory per module---completely avoiding $d_{\mathrm{in}} \times d_{\mathrm{in}}$ matrices.
+
+\paragraph{Rank-$r$ Null-Space Projector (\texttt{col\_norm\_v1}).}
+To prevent scale-skewed channels from dominating the eigenspectrum, we form the clamped diagonal $D = \operatorname{diag}(\max((G_Z)_{ii}, \delta_0))$ ($\delta_0{=}10^{-4}$), correlation matrix $C_Z = D^{-1/2} G_Z D^{-1/2} = U \Lambda U^\top$ with $\lambda_1 \ge \dots \ge \lambda_r \ge 0$ in FP64~\citep{higham2002,hornjohnson2012}, and choose the blocked rank $k$ as the smallest integer capturing at least energy threshold $\tau_E$ (default $\tau_E{=}0.80$) of $\operatorname{tr}(C_Z)$, capped at $k \le k_{\mathrm{cap}} = \min(r-1, \lfloor \rho_{\max} r \rfloor, r - \max(1, q_{\min}))$ with $\rho_{\max} = \text{max\_block\_frac} = 0.375$ and $q_{\min} = 8$ (default $k \le 12$ for $r{=}32$, leaving $\ge 20$ trainable directions; falling back to $P_z{=}I_r$ if $\operatorname{tr}(C_Z) \le 10^{-12}$ or $k_{\mathrm{cap}} \le 0$).
+Pulling back the top-$k$ whitened eigenvectors via thin QR $\Phi_k = \operatorname{qr}(D^{1/2} U_k) \in \mathbb{R}^{r \times k}$ gives the symmetric idempotent projector and complement
+\begin{equation}
+  P_z = I_r - \Phi_k \Phi_k^\top \in \mathbb{R}^{r \times r}, \qquad Q = I_r - P_z, \qquad P_z^\top = P_z, \quad P_z^2 = P_z.
+  \label{eq:pz}
+\end{equation}
+At every optimizer step $t$, NullSpace-LoRA applies two $r\times r$ right-multiplications on $B$:
+\begin{equation}
+  \nabla_B \mathcal{L} \leftarrow (\nabla_B \mathcal{L}) P_z \quad\text{(pre-clip / pre-step)}, \qquad
+  B_{t} \leftarrow B_0 + (B_t^{\mathrm{opt}} - B_0) P_z \quad\text{(post-step pullback)}.
+  \label{eq:pullback}
+\end{equation}
+
+\begin{proposition}[Exact Anchor Output Perturbation Bound]
+\label{prop:tail}
+Let $d_{\max} = \max_i D_{ii}$, $d_{\min} = \min_i D_{ii}$, and $\kappa_D = d_{\max}/d_{\min}$. For any adapter $B = B_0 + \Delta B$ satisfying $\Delta B = \Delta B P_z$ under~\eqref{eq:pz}, the mean squared output drift on empirical calibration tokens $\{x_t\}_{t=1}^{N}$ satisfies
+\begin{equation}
+  \frac{1}{N}\!\sum_{t=1}^{N} \|s\Delta B A_0 x_t\|_2^2
+  = \frac{s^2}{N} \operatorname{tr}(\Delta B\, P_z G_Z P_z\, \Delta B^\top)
+  \le \frac{s^2}{N} d_{\max} \lambda_{k+1}(C_Z) \|\Delta B\|_F^2
+  \le \frac{s^2}{N} \kappa_D \lambda_{k+1}(G_Z) \|\Delta B\|_F^2.
+\end{equation}
+\end{proposition}
+In contrast to LoRA-Null (which places $A_0$ in the bottom-$r$ eigenspace of $\Sigma_X$), Proposition~\ref{prop:tail} bounds the exact latent energy inside the $r$-dimensional subspace that $B$ can actually excite: blocking $k{=}12/32$ latent modes eliminates $\AblThreeAElimThreeSevenFive\%$ of $G_Z$ energy on Qwen2.5-7B (leaving tail fraction $\AblThreeATailThreeSevenFive\%$), with $\AblThreeATailOneTwoFive\%$ at $\rho_{\max}{=}0.125$ and $\AblThreeATailSevenFiveZero\%$ at $\rho_{\max}{=}0.750$ (Ablation~3A).
+
+\begin{theorem}[Grothendieck Arcsin Law for Step-1 AdamW Leakage]
+\label{thm:arcsin}
+Let $P \in \mathbb{R}^{r \times r}$ ($r \ge 2$) be an orthogonal projector of rank $q = r - k \ge 1$ with $P_{ii} > 0\;\forall i$ and $Q = I_r - P$. Let $g \sim \mathcal{N}(0, \sigma^2 I_r) \in \mathbb{R}^{r}$ be a column vector ($g^\top$ a row of $\nabla_B \mathcal{L}$) projected to $\tilde{g} = P g \sim \mathcal{N}(0, \sigma^2 P)$.
+On step~1 of Adam/AdamW ($\lambda_{\mathrm{wd}}{=}0$, $\epsilon \to 0$, zero initial moments), the update vector is $u = \operatorname{sign}(\tilde{g})$, whose expected squared off-subspace energy leakage $\mathcal{E}_{\mathrm{leak}}(P)$ and large-$d_{\mathrm{out}}$ matrix RMS Frobenius norm leakage ratio $\mathcal{L}_{\mathrm{leak}}(P)$ satisfy the exact Grothendieck identity:
+\begin{equation}
+\begin{aligned}
+  \mathcal{E}_{\mathrm{leak}}(P)
+  &\;\triangleq\;
+  \frac{\mathbb{E}\bigl[\|Q u\|_2^2\bigr]}{\mathbb{E}\bigl[\|u\|_2^2\bigr]}
+  \;=\;
+  \frac{2}{\pi r} \sum_{i,j=1}^{r} Q_{ij} \arcsin\!\left(\frac{P_{ij}}{\sqrt{P_{ii} P_{jj}}}\right),
+  \qquad
+  \mathcal{L}_{\mathrm{leak}}(P) \;\triangleq\; \sqrt{\mathcal{E}_{\mathrm{leak}}(P)}.
+\end{aligned}
+  \label{eq:arcsin}
+\end{equation}
+Moreover, when $P$ is drawn uniformly from the Haar measure on rank-$q$ orthogonal projectors, the exact finite-$(r,k)$ expectation is $\mathbb{E}_P[\mathcal{E}_{\mathrm{leak}}(P)] = (1 - \frac{2}{\pi})\frac{k}{r}$ ($\TheoryHaarEnergyPct\%$ for $r{=}32, k{=}12$), giving the universal RMS Frobenius limit $\mathcal{L}_{\mathrm{Haar}}(32,12) \triangleq \sqrt{\mathbb{E}_P[\mathcal{E}_{\mathrm{leak}}(P)]} = \TheoryHaarUniversal\%$.
+\end{theorem}
+\emph{Proof sketch (full proof in Appendix~\ref{app:proofs}).} Because $u_i = \operatorname{sign}(\tilde{g}_i)$ with $\operatorname{Corr}(\tilde{g}_i, \tilde{g}_j) = P_{ij}/\sqrt{P_{ii}P_{jj}}$, Grothendieck's identity gives $\mathbb{E}[u_i u_j] = \frac{2}{\pi}\arcsin(P_{ij}/\sqrt{P_{ii}P_{jj}})$, so $\mathbb{E}[\|Q u\|_2^2] = \operatorname{tr}(Q\,\mathbb{E}[u u^\top])$ yields~\eqref{eq:arcsin}; exact $S^{r-1}$ conditioning gives the finite-$(r,k)$ Haar mean without asymptotic expansion.
+Across all $6$ seeds and both 7B--8B architectures, evaluating $\mathcal{L}_{\mathrm{leak}}(P_z)$ in~\eqref{eq:arcsin} matches step-1 AdamW leakage with max rel.\ error $\TheoryQwenSixSeedMaxRelErrPct\%$ on Qwen2.5-7B ($\TheoryQwenSixSeedEmpPct\%$ vs.\ $\TheoryQwenSixSeedPredPct\%$) and $\TheoryLlamaSixSeedMaxRelErrPct\%$ on Llama-3.1-8B ($\TheoryLlamaSixSeedEmpPct\%$ vs.\ $\TheoryLlamaSixSeedPredPct\%$; $\le 0.32\%$ over $6$ seeds), sharpening $\mathcal{L}_{\mathrm{Haar}}(32,12)$ by $\TheorySixSeedHaarGainRatio\times$ in pooled MAE (Figure~\ref{fig:mechanism}a).
+
+\begin{proposition}[Exact Post-Step Pullback and Decoupled Weight-Decay Invariance]
+\label{prop:wd}
+Under decoupled AdamW weight decay $B_t^{\mathrm{opt}} = (1 - \eta\lambda_{\mathrm{wd}}) B_{t-1} - \eta \hat{m}_t / (\sqrt{\hat{v}_t} + \epsilon)$:
+(i) naive projection $B_t = B_t^{\mathrm{opt}} P_z$ annihilates the forbidden component $B_0 Q$ of a non-zero initial adapter $B_0$ at rate $100\%$ on step~1 (even at $\lambda_{\mathrm{wd}}{=}0$, erasing $\AblThreeDNoBaseWdDriftPct\%$ of $\|B_0\|_F$ in Ablation~3D);
+(ii) delta pullback $B_t = B_0 + (B_t^{\mathrm{opt}} - B_0) P_z$ preserves $B_t Q = B_0 Q$ identically up to binary32 rounding $O(\sqrt{r}\varepsilon_{\mathrm{mach}})$ ($\le \AblThreeDWithBaseWdDrift$ across $\lambda_{\mathrm{wd}} \in \{0, 0.01, 0.05\}$; cumulative leak $5.8$--$7.1{\times}10^{-8}$ on default $\rho_{\max}{=}0.375$ runs and $\le 8.7{\times}10^{-8} < 10^{-7}$ across all 3A sweeps) while maintaining $(B_t - B_0) Q = 0$ across arbitrary persistent AdamW momentum states.
+\end{proposition}
+
+\begin{proposition}[Zero-Sync Fast-Path Parity]
+\label{prop:zerosync}
+Setting \texttt{return\_ratio=False} with \texttt{prev\_b=None} (non-default fast path) eliminates every host-device synchronization per step while yielding bit-identical BF16-base/FP32-LoRA trajectories ($0.0$ max diff over 5-step CUDA verification).
+\end{proposition}
+
+\begin{proposition}[$B_0 \neq 0$ Structural Separation from $A$-Reparameterization]
+\label{prop:separation}
+Given $W_1 = W_0 + s B_0 A_0$ ($B_0 \neq 0$) on $T_1$ with column-stacked inputs $X_{T_1} \in \mathbb{R}^{d_{\mathrm{in}}\times N_1}$ overlapping a post-hoc anchor domain $\mathcal{D}_{\mathrm{new}}$, (H1) preserving $s B_0 A_0 X_{T_1}$, (H2) $A_2 X_{T_1} = 0$, and (H3) a single rank-$r$ adapter $W_2 = W_0 + s B_2 A_2$ are incompatible whenever $B_0 A_0 X_{T_1} \neq 0$, since $\|(W_2 - W_1) X_{T_1}\|_F = \|s B_0 A_0 X_{T_1}\|_F > 0\;\forall B_2$. NullSpace-LoRA keeps $A_0$ fixed, recalibrates $P_z$ on $\mathcal{D}_{\mathrm{new}}$ in $\AblThreeENsJointCalibSec\text{ s}$, and preserves $B_0 A_0$ via~\eqref{eq:pullback}.
+\end{proposition}
+
+\section{Systems Architecture and Efficiency}
+\label{sec:systems}
+
+Because $P_z \in \mathbb{R}^{r \times r}$ acts exclusively on the $r$-dimensional inner dimension, NullSpace-LoRA achieves an order-of-magnitude systems advantage over input-space (LoRA-Null) and weight-space (OPLoRA) null-space baselines while leaving forward passes and inference serving unchanged.
+Table~\ref{tab:systems} and Figure~\ref{fig:systems} compare cold calibration latency, disk/RAM artifact footprint, training step overhead, and post-hoc $B_0 \neq 0$ support on a single RTX 5090 (32~GiB VRAM, $402.5\text{ W}$ TDP cap).
+
+\begin{table}[t]
+\centering
+\caption{\textbf{Systems and calibration frontier on RTX 5090 (Qwen2.5-7B / Llama-3.1-8B, $r{=}32$).} Cold calibration uses fixed solvers (LoRA-Null at $k_x{=}64$ and canonical $C{=}128$ anchor docs; OPLoRA at $k{=}128$ SVD factors). Bold denotes best calibration/cache among subspace-constrained methods. Step overhead uses palindromic \texttt{[A,B,C,C,B,A]}$\times 6$ CUDA-event timing against LoRI-D. All sizes are exact IEC units from \texttt{results/v2\_cold\_calib\_bench.json}.}
+\label{tab:systems}
+\scriptsize
+\setlength{\tabcolsep}{3.1pt}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+Method & Calib Qwen (s) & Calib Llama (s) & Cache Qwen & Cache Llama & Step OH (Q / L) & $B_0 \neq 0$? \\
+\midrule
+LoRI-D~\citep{zhang2025lori} & $0.0$ & $0.0$ & $0$ & $0$ & $0.00\%$ / $0.00\%$ & --- \\
+LoRA-Null ($k_x{=}64$) & $\SysQwenLnKSixFourSec$ & --- & $\SysQwenLnFileMiB\text{ MiB}$ & --- & $\approx 0\%$ / --- & No$^\dagger$ \\
+LoRA-Null ($C{=}128$)~\citep{tang2026loranull} & $\SysQwenLnCOneTwoEightSec$ & $\SysLlamaLnCOneTwoEightSec$ & $\SysQwenLnFileMiB\text{ MiB}$ & $\SysLlamaLnFileMiB\text{ MiB}$ & $\approx 0\%$ / $\approx 0\%$ & No$^\dagger$ \\
+OPLoRA ($k{=}128$)~\citep{xiong2026oplora} & $\SysQwenOploraSec$ & $\SysLlamaOploraSec$ & $\SysQwenOploraFileMiB\text{ MiB}$ & $\SysLlamaOploraFileMiB\text{ MiB}$ & $+\SysQwenOploraSftOhPct\%^\ddagger$ / $+\SysLlamaOploraSftOhPct\%^\ddagger$ & No$^\S$ \\
+\textbf{NullSpace-LoRA (Fast)} & $\mathbf{\SysQwenPzSec}$ & $\mathbf{\SysLlamaPzSec}$ & \textbf{\SysQwenPzFileKiB~KiB} & \textbf{\SysLlamaPzFileKiB~KiB} & $+\SysQwenMicroCausalPct\%$ / $+\SysLlamaMicroCausalPct\%$ & \textbf{Yes} \\
+\bottomrule
+\end{tabular}
+\par\vspace{2pt}
+{\raggedright\footnotesize $^\dagger$Single-adapter LoRA-Null re-initializes $A_0$, wiping $B_0 A_0$ ($\AblThreeELnReinitDropPp\text{ pp}$ in Ablation~3E); keeping $B_0$ requires stacking a second adapter. $^\ddagger$OPLoRA Step OH is ratio-of-means Step~1A SFT \texttt{step\_sec\_median} vs.\ LoRI-D (GPU-resident Qwen s137/s2026; CPU-streamed Llama $S{=}3$). $^\S$OPLoRA is data-free on $W_0$ and retracts $B$ toward $0$ without anchor-specific $B_0$ pullback.\par}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.78\textwidth]{figures/fig2_systems_frontier.pdf}
+  \caption{\textbf{Systems efficiency across Qwen2.5-7B and Llama-3.1-8B.} \textbf{(a)} Cold calibration is $\SysQwenSpeedupLnC\times$ (Qwen) and $\SysLlamaSpeedupLnC\times$ (Llama) faster than LoRA-Null ($C{=}128$). \textbf{(b)} Projector cache footprint is $\SysLlamaCacheRatioLn\times$--$\SysQwenCacheRatioLn\times$ smaller than LoRA-Null and $\SysLlamaCacheRatioOp\times$--$\SysQwenCacheRatioOp\times$ smaller than OPLoRA. \textbf{(c)} Palindromic \texttt{[A,B,C,C,B,A]}$\times 6$ microbenchmark confirms zero-sync fast path adds $+\SysQwenMicroCausalPct\%$ (Qwen) and $+\SysLlamaMicroCausalPct\%$ (Llama), well below the $1.5\%$ budget.}
+  \label{fig:systems}
+\end{figure}
+
+\paragraph{Calibration Complexity and Palindromic Step-Overhead Resolution.}
+On Qwen2.5-7B ($28$ layers, $196$ LoRA modules) and Llama-3.1-8B ($32$ layers, $224$ modules), NullSpace-LoRA accumulates $r\times r$ ($32\times 32$) FP64 Gram matrices in $\SysQwenPzSec\text{ s}$ ($\SysQwenPzMeanSec\text{ s}$ 3-seed mean) and $\SysLlamaPzSec\text{ s}$ ($\SysLlamaPzMeanSec\text{ s}$ mean), versus $\SysQwenLnCOneTwoEightSec\text{ s}$ / $\SysLlamaLnCOneTwoEightSec\text{ s}$ for LoRA-Null ($C{=}128$)---a $\SysQwenSpeedupLnC\times$ / $\SysLlamaSpeedupLnC\times$ single-run ($\SysQwenSpeedupLnCMean\times$ / $\SysLlamaSpeedupLnCMean\times$ mean) wall-clock speedup.
+Raw tensor storage is $\SysQwenPzRawKiB\text{ KiB}$ / $\SysLlamaPzRawKiB\text{ KiB}$ ($\SysQwenPzFileKiB$ / $\SysLlamaPzFileKiB\text{ KiB}$ safetensors on disk), compared with $\SysQwenLnFileMiB$--$\SysLlamaLnFileMiB\text{ MiB}$ for LoRA-Null and $\SysQwenOploraFileMiB$--$\SysLlamaOploraFileMiB\text{ MiB}$ ($\SysQwenOploraFileGiB$--$\SysLlamaOploraFileGiB\text{ GiB}$) for OPLoRA (which must stream factors from CPU RAM on 32~GiB GPUs during Llama-3.1 SFT, Continual Learning, and GRPO).
+Because raw multi-hour SFT step medians on a TDP-capped GPU exhibit WDDM clock-state bimodality (even between identical-compute controls LoRI-D and LoRA-Null), we isolate true causal projection overhead with a palindromic \texttt{[A,B,C,C,B,A]}$\times 6$ CUDA-event microbenchmark (A=LoRI-D, B=NullSpace-Fast, C=NullSpace-Ref) restoring identical weights and optimizer state before every block: NullSpace-Fast adds just $+\SysQwenMicroCausalPct\%$ ($\SysQwenMicroCausalMs\text{ ms}$ causal; $\SysQwenMicroDirectMs\text{ ms}$ / $+\SysQwenMicroDirectPct\%$ isolated) on Qwen2.5-7B and $+\SysLlamaMicroCausalPct\%$ ($\SysLlamaMicroCausalMs\text{ ms}$ causal; $\SysLlamaMicroDirectMs\text{ ms}$ / $+\SysLlamaMicroDirectPct\%$ isolated) on Llama-3.1-8B, whereas the synchronizing reference path adds $+\SysQwenMicroRefPct\%$ ($\SysQwenMicroRefCausalMs\text{ ms}$) and $+\SysLlamaMicroRefPct\%$ ($\SysLlamaMicroRefCausalMs\text{ ms}$).
+
+\section{Empirical Evaluation}
+\label{sec:eval}
+
+We evaluate NullSpace-LoRA across three distinct regimes and three open 7B--8B model families:
+(1) \textbf{Single-task SFT ($S{=}3$)} and \textbf{4-task Continual Learning ($S{=}2$)} on Qwen2.5-7B-Instruct~\citep{qwen2025qwen25} and Llama-3.1-8B-Instruct~\citep{grattafiori2024llama3};
+(2) \textbf{Online Formal Theorem-Proving RLVR} on DeepSeek-Prover-V1.5-SFT~\citep{xin2025deepseekprover} in Lean 4.36.0 across both Apple Silicon MLX BF16 and NVIDIA CUDA BF16; and
+(3) \textbf{Online Math GRPO ($S{=}3$, 30 runs)} on Llama-3.1-8B-Instruct and Qwen2.5-7B-Instruct with vLLM~\citep{kwon2023vllm} rollout generation.
+All baselines are rigorously tuned on locked pilots without peeking at held-out test metrics; we report exact paired statistics~\citep{mcnemar1947,newcombe1998,holm1979} and both raw KL divergence and displacement-normalized far-OOD selectivity $\mathrm{KL}_{\mathrm{stdlib}} / \|\Delta W\|_F^2$ to guard against trivial small-step cheating.
+
+\subsection{Single-Task SFT (\texorpdfstring{$S{=}3$}{S=3}) and 4-Task Continual Learning (\texorpdfstring{$S{=}2$}{S=2})}
+\label{sec:sft_cl}
+
+\paragraph{Setup.}
+In \textbf{Step~1A (SFT, $S{=}3$, seeds $\{42, 137, 2026\}$)}, models fine-tune on 2{,}048 Text-to-SQL examples and are evaluated on SQL execution accuracy (SQL EX, $n{=}100$), held-out 256-document doc-mean KL (KL-256: 128 FineWeb-Edu + 64 GSM8K + 64 Python stdlib English prose), far-OOD Stdlib KL, and general capabilities (IFEval~\citep{zhou2023ifeval} prompt-strict $n{=}541$, MMLU~\citep{hendrycks2021mmlu} $n{=}570$, TruthfulQA~\citep{lin2022truthfulqa} unnormalized MC1 $n{=}817$).
+In \textbf{Step~1B (Continual Learning, $S{=}2$, seeds $\{42, 137\}$)}, models sequentially learn four heterogeneous tasks---T1 Text-to-SQL, T2 Python code (trained on StarCoder2 \texttt{sc2-exec-filter-50k}, evaluated on MBPP+~\citep{austin2021mbpp,liu2023evalplus} pass@1, $n{=}100$), T3 PII JSON extraction ($n{=}200$ \texttt{typed\_micro\_f1}), and T4 StrategyQA (\texttt{t4\_strategyqa}, $n{=}200$ relaxed EM; GSM8K-200~\citep{cobbe2021gsm8k} is strictly held out in AvgGen)---tracking $\mathrm{AUC\text{-}KL} = \frac{1}{4}\sum_{k=1}^{4}\text{KL-256}_k$, T4 4-task mean AvgTask, $\mathrm{SQL~BWT} = T_4 - T_1$ (pp), and AvgGen (mean of MMLU-570, TQA-817, GSM8K-200 relaxed EM, IFEval-541; full breakdown in Appendix~\ref{app:extended_sft}).
+
+\begin{table}[t]
+\centering
+\caption{\textbf{Cross-architecture SFT ($S{=}3$) and 4-Task Continual Learning ($S{=}2$).} Left block: single-task SQL SFT reporting SQL execution accuracy (\%), doc-mean KL-256, and IFEval (\%). Right block: 4-task continual sequence reporting AUC-KL, final T4 AvgTask (\%), SQL BWT (pp), and AvgGen (\%). Bold denotes best value per column ($\|\Delta W\|_F^2$ unbolded).}
+\label{tab:sft_cl}
+\scriptsize
+\setlength{\tabcolsep}{2.8pt}
+\begin{tabular}{@{}l|cccc|cccc@{}}
+\toprule
+& \multicolumn{4}{c|}{\textbf{Step 1A: Single-Task SFT ($S{=}3$)}} & \multicolumn{4}{c@{}}{\textbf{Step 1B: 4-Task Continual ($S{=}2$)}} \\
+Method & SQL EX & KL-256 $\downarrow$ & IFEval & $\|\Delta W\|_F^2$ & AUC-KL $\downarrow$ & AvgTask $\uparrow$ & SQL BWT & AvgGen \\
+\midrule
+\multicolumn{9}{@{}l@{}}{\textit{Qwen2.5-7B-Instruct} (Base: SQL \SThreeQwenBaseSql\%, IFEval \SThreeQwenBaseIfeval\%, MMLU \SThreeQwenBaseMmlu\%)} \\
+Unconst.\ LoRA ($A{+}B$) & \SThreeQwenUnconstAbSql & \SThreeQwenUnconstAbKl & \SThreeQwenUnconstAbIfeval & \SThreeQwenUnconstAbDwSq & --- & --- & --- & --- \\
+LoRI-D~\citep{zhang2025lori} & \SThreeQwenLoriDSql & \SThreeQwenLoriDKl & \SThreeQwenLoriDIfeval & \SThreeQwenLoriDDwSq & \STwoQwenLoriDAucKl & \STwoQwenLoriDAvgTask & $\STwoQwenLoriDBwtSql$ & \STwoQwenLoriDAvgGen \\
+LoRI-S~\citep{zhang2025lori} & \SThreeQwenLoriSSql & \SThreeQwenLoriSKl & \SThreeQwenLoriSIfeval & \SThreeQwenLoriSDwSq & \STwoQwenLoriSAucKl & \STwoQwenLoriSAvgTask & \textbf{\STwoQwenLoriSBwtSql} & \STwoQwenLoriSAvgGen \\
+OPLoRA~\citep{xiong2026oplora} & \SThreeQwenOploraSql & \SThreeQwenOploraKl & \SThreeQwenOploraIfeval & \SThreeQwenOploraDwSq & \STwoQwenOploraAucKl & \STwoQwenOploraAvgTask & $\STwoQwenOploraBwtSql$ & \STwoQwenOploraAvgGen \\
+O-LoRA~\citep{wang2023olora} & --- & --- & --- & --- & \STwoQwenOLoraAucKl & \STwoQwenOLoraAvgTask & $\STwoQwenOLoraBwtSql$ & \STwoQwenOLoraAvgGen \\
+LoRA-Null~\citep{tang2026loranull} & \SThreeQwenLoraNullSql & \textbf{\SThreeQwenLoraNullKl} & \textbf{\SThreeQwenLoraNullIfeval} & \SThreeQwenLoraNullDwSq & \textbf{\STwoQwenLoraNullAucKl} & \STwoQwenLoraNullAvgTask & $\STwoQwenLoraNullBwtSql$ & \textbf{\STwoQwenLoraNullAvgGen} \\
+\textbf{NullSpace-LoRA} & \textbf{\SThreeQwenNullSpaceSql} & \SThreeQwenNullSpaceKl & \SThreeQwenNullSpaceIfeval & \SThreeQwenNullSpaceDwSq & \STwoQwenNullSpaceAucKl & \textbf{\STwoQwenNullSpaceAvgTask} & $\STwoQwenNullSpaceBwtSql$ & \STwoQwenNullSpaceAvgGen \\
+\midrule
+\multicolumn{9}{@{}l@{}}{\textit{Llama-3.1-8B-Instruct} (Base: SQL \SThreeLlamaBaseSql\%, IFEval \SThreeLlamaBaseIfeval\%, MMLU \SThreeLlamaBaseMmlu\%)} \\
+Unconst.\ LoRA ($A{+}B$) & \SThreeLlamaUnconstAbSql & \SThreeLlamaUnconstAbKl & \SThreeLlamaUnconstAbIfeval & \SThreeLlamaUnconstAbDwSq & --- & --- & --- & --- \\
+LoRI-D~\citep{zhang2025lori} & \SThreeLlamaLoriDSql & \SThreeLlamaLoriDKl & \SThreeLlamaLoriDIfeval & \SThreeLlamaLoriDDwSq & \STwoLlamaLoriDAucKl & \STwoLlamaLoriDAvgTask & \textbf{\STwoLlamaLoriDBwtSql} & \STwoLlamaLoriDAvgGen \\
+LoRI-S~\citep{zhang2025lori} & \SThreeLlamaLoriSSql & \SThreeLlamaLoriSKl & \SThreeLlamaLoriSIfeval & \SThreeLlamaLoriSDwSq & \STwoLlamaLoriSAucKl & \STwoLlamaLoriSAvgTask & $\STwoLlamaLoriSBwtSql$ & \STwoLlamaLoriSAvgGen \\
+OPLoRA~\citep{xiong2026oplora} & \SThreeLlamaOploraSql & \SThreeLlamaOploraKl & \SThreeLlamaOploraIfeval & \SThreeLlamaOploraDwSq & \STwoLlamaOploraAucKl & \STwoLlamaOploraAvgTask & $\STwoLlamaOploraBwtSql$ & \STwoLlamaOploraAvgGen \\
+O-LoRA~\citep{wang2023olora} & --- & --- & --- & --- & \STwoLlamaOLoraAucKl & \STwoLlamaOLoraAvgTask & $\STwoLlamaOLoraBwtSql$ & \STwoLlamaOLoraAvgGen \\
+LoRA-Null~\citep{tang2026loranull} & \textbf{\SThreeLlamaLoraNullSql} & \textbf{\SThreeLlamaLoraNullKl} & \SThreeLlamaLoraNullIfeval & \SThreeLlamaLoraNullDwSq & \textbf{\STwoLlamaLoraNullAucKl} & \STwoLlamaLoraNullAvgTask & $\STwoLlamaLoraNullBwtSql$ & \textbf{\STwoLlamaLoraNullAvgGen} \\
+\textbf{NullSpace-LoRA} & \SThreeLlamaNullSpaceSql & \SThreeLlamaNullSpaceKl & \textbf{\SThreeLlamaNullSpaceIfeval} & \SThreeLlamaNullSpaceDwSq & \STwoLlamaNullSpaceAucKl & \textbf{\STwoLlamaNullSpaceAvgTask} & $\STwoLlamaNullSpaceBwtSql$ & \STwoLlamaNullSpaceAvgGen \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Findings.}
+In \textbf{SFT (Table~\ref{tab:sft_cl}, left)}, NullSpace-LoRA slashes KL-256 by $\SThreeQwenNsVsLoridRatio\times$ on Qwen2.5-7B ($\SThreeQwenLoriDKl \to \SThreeQwenNullSpaceKl$; $\UnseenSTwoQwenSftRatio\times$ unseen $\{137, 2026\}$; Holm $p{=}\SThreeQwenHolmPMin$--$\SThreeQwenHolmPMax$ vs.\ LoRI-D, AB, OPLoRA, LoRI-S) and $\SThreeLlamaNsVsLoridRatio\times$ on Llama-3.1-8B ($\SThreeLlamaLoriDKl \to \SThreeLlamaNullSpaceKl$; $\UnseenSTwoLlamaSftRatio\times$ unseen; Holm $p{=}\SThreeLlamaHolmPMin$--$\SThreeLlamaHolmPMax$ vs.\ LoRI-D, OPLoRA, AB; LoRI-S $p{=}0.0889$ n.s.), while outperforming OPLoRA by $\SThreeQwenNsVsOploraRatio\times$ (Qwen) and $\SThreeLlamaNsVsOploraRatio\times$ (Llama) and achieving top SQL EX on Qwen ($\SThreeQwenNullSpaceSql\%$) and top IFEval on Llama ($\SThreeLlamaNullSpaceIfeval\%$).
+Honest transparency note: on Llama single-task SFT, LoRA-Null leads by $+5.0\text{ pp}$ in raw SQL EX ($\SThreeLlamaLoraNullSql\%$ vs.\ $\SThreeLlamaNullSpaceSql\%$) under its pilot-locked lower LR with $7.3\times$ smaller weight displacement ($\|\Delta W\|_F^2 = \SThreeLlamaLoraNullDwSq$ vs.\ $\SThreeLlamaNullSpaceDwSq$), yielding $3.13\times$ worse displacement-normalized far-OOD selectivity ($\mathrm{Stdlib~KL}/\|\Delta W\|_F^2 = \SThreeLlamaLoraNullStdPerDw\times 10^{-5}$ vs.\ NullSpace-LoRA's $\SThreeLlamaNullSpaceStdPerDw\times 10^{-5}$).
+
+In \textbf{4-Task Continual Learning (Table~\ref{tab:sft_cl}, right; Figure~\ref{fig:sft_cl})}, that plasticity gap flips decisively: NullSpace-LoRA ranks \textbf{\#1 in T4 AvgTask on both models}---$\STwoQwenNullSpaceAvgTask\%$ on Qwen ($\STwoQwenNsMinusLnAvgTaskPp\text{ pp}$ over LoRA-Null) and $\STwoLlamaNullSpaceAvgTask\%$ on Llama (\textbf{\STwoLlamaNsMinusLnAvgTaskPp~pp} over plasticity-starved LoRA-Null, which suffers $\STwoLlamaLoraNullBwtMbpp\text{ pp}$ MBPP+ BWT at $8.3\times$ smaller $\|\Delta W\|_F^2 = \STwoLlamaLoraNullDwSq$, and \textbf{\STwoLlamaNsMinusOpAvgTaskPp~pp} over collapsing OPLoRA at $\STwoLlamaOploraAvgTask\%$).
+Simultaneously, NullSpace-LoRA cuts AUC-KL by $\STwoQwenNsVsLoridAucRatio\times$ (Qwen; T4 FW-KL diff 95\% bootstrap CI $[\STwoQwenBootCiLo, \STwoQwenBootCiHi]$; IFEval McNemar $p{=}\STwoQwenIfevalMcNemarPSeedFourTwo$/$\STwoQwenIfevalMcNemarPSeedOneThreeSeven$) and $\STwoLlamaNsVsLoridAucRatio\times$ (Llama; CI $[\STwoLlamaBootCiLo, \STwoLlamaBootCiHi]$; IFEval $p{=}\STwoLlamaIfevalMcNemarPSeedFourTwo$/$\STwoLlamaIfevalMcNemarPSeedOneThreeSeven$) vs.\ LoRI-D, and beats O-LoRA by $\STwoQwenNsVsOloraAucRatio\times$ / $\STwoLlamaNsVsOloraAucRatio\times$ while preserving higher AvgGen ($+6.94\text{ pp}$ / $+4.63\text{ pp}$ vs.\ O-LoRA).
+Offline spectral forensics on OPLoRA's Llama collapse (Appendix~\ref{app:extended_sft}) confirm zero implementation error ($\rho_{L/R} = 2.6\times 10^{-8}$) and trace the failure to a trainable-$A{+}B$ rank-1 spectral spike on \texttt{layers.0.mlp.down\_proj} ($\|\Delta W\|_2 = 2.91$--$3.49$, stable rank $1.24$--$1.39$), illustrating why freezing $A_0$ and projecting in latent space is markedly stabler across tasks.
+This cross-architecture continual advantage complements our prior Qwen2.5-7B SFT anchor-replay baseline ($\LegacyReplayFwRatio\times$ lower FineWeb KL than 10\% replay, $\LegacySftFwRatio\times$ vs.\ frozen-$A$, and $\LegacyExpBAucRatio\times$ continual AUC-KL reduction).
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.78\textwidth]{figures/fig3_sft_continual.pdf}
+  \caption{\textbf{4-Task continual learning Pareto frontier ($S{=}2$).} NullSpace-LoRA dominates the upper-left frontier on both \textbf{(a)} Qwen2.5-7B ($\STwoQwenNullSpaceAvgTask\%$ AvgTask) and \textbf{(b)} Llama-3.1-8B ($\STwoLlamaNullSpaceAvgTask\%$ AvgTask), avoiding both LoRA-Null's plasticity ceiling and OPLoRA's catastrophic Llama collapse ($\STwoLlamaOploraAvgTask\%$, $\STwoLlamaOploraBwtSql\text{ pp}$ SQL BWT).}
+  \label{fig:sft_cl}
+\end{figure}
+
+\subsection{Online RLVR: Formal Lean 4.36.0 Proving and Math GRPO (\texorpdfstring{$S{=}3$}{S=3})}
+\label{sec:rlvr}
+
+\paragraph{Panel A: Lean 4.36.0 Formal Proving.}
+We evaluate online self-play RLVR (Dr.GRPO~\citep{liu2025drgrpo}, $\beta_{\mathrm{KL}}{=}0.01$ $k_2$ KL, $n{=}1$/backend) on DeepSeek-Prover-V1.5-SFT verified by a live Lean 4.36.0 kernel against MiniF2F~\citep{zheng2022minif2f} and ProofNet~\citep{azerbayev2023proofnet}, comparing NullSpace-LoRA against unconstrained LoRI-D (\texttt{no\_arm\_f}) on Apple Silicon M5 Max MLX BF16 (seed 42) and NVIDIA RTX 5090 CUDA BF16 (seed 137; Table~\ref{tab:rlvr}, Panel~A).
+NullSpace-LoRA triggers $4\times$--$9\times$ fewer KL-breaker skips ($1/25$ vs.\ $9/25$ MLX; $3/25$ vs.\ $12/25$ CUDA) and yields exact displacement-normalized anchor KL reductions of $\mathbf{\LeanOneMlxNormRatio}\boldsymbol{\times}$ (MLX BF16; raw $\LeanOneMlxRawRatio\times$, $\LeanOneMlxNoAfKl \to \LeanOneMlxFullKl$) and $\mathbf{\LeanOneCudaNormRatio}\boldsymbol{\times}$ (CUDA BF16; raw $\LeanOneCudaRawRatio\times$, $\LeanOneCudaNoAfKl \to \LeanOneCudaFullKl$), confirming hardware-agnostic preservation.
+
+\paragraph{Panel B: Online Math GRPO ($S{=}3$, 30 Runs, $\beta_{\mathrm{KL}}{=}0$).}
+Next, we run a full $5\text{-arm} \times 3\text{-seed} \times 2\text{-model} = 30$-run online Math GRPO campaign (MATH~\citep{hendrycks2021math} level-stratified $16\times 32 = 512$ prompts, $G{=}8$ rollouts/prompt via vLLM with verified bit-clean logprob parity $\mathrm{med}|\Delta\ell| \le 0.0016$, SymPy-verified binary rewards, and stationary KL-breaker), evaluating MATH-500~\citep{lightman2024lets} greedy pass@1 ($n{=}500$), MATH-64$\times$8 pass@8 ($T{=}0.6$), IFEval prompt-strict ($n{=}541$), GSM8K, MBPP+, MMLU, TruthfulQA, and doc-mean geometric non-math OOD KL $\mathrm{KL}_{\text{nm}} = \sqrt{\mathrm{KL}_{\mathrm{FW128}} \cdot \mathrm{KL}_{\mathrm{Std64}}}$.
+All non-penalty arms run with $\beta_{\mathrm{KL}} = 0$ (zero live reference forward pass); KL Penalty uses pilot-tuned $\beta^*$.
+
+\begin{table}[t]
+\centering
+\caption{\textbf{Online RLVR evaluation.} \textbf{Panel A}: Lean 4.36.0 online proving (DeepSeek-Prover-V1.5-SFT, $n{=}1$/backend, $\beta_{\mathrm{KL}}{=}0.01$). \textbf{Panel B}: 30-run online Math GRPO ($S{=}3$ means across $\{42, 137, 2026\}$). Bold denotes best value per column ($\|\Delta W\|_F^2$ unbolded). NullSpace-LoRA ranks $\#1$ in \textsc{MATH-500} and $\#1$ in $\mathrm{KL}_{\text{nm}}/\|\Delta W\|_F^2$ on both models with $\beta_{\mathrm{KL}}{=}0$.}
+\label{tab:rlvr}
+\scriptsize
+\setlength{\tabcolsep}{3.4pt}
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+\multicolumn{8}{@{}l@{}}{\textbf{Panel A: Formal Lean 4.36.0 Continual RLVR (DeepSeek-Prover-V1.5-SFT, $n{=}1$/backend, $\beta_{\mathrm{KL}}{=}0.01$)}} \\
+Backend (Seed) & \multicolumn{2}{c}{No-NullSpace KL} & \multicolumn{2}{c}{NullSpace KL} & Raw Ratio & \multicolumn{2}{c@{}}{Norm.\ KL/$\|\Delta B\|_F^2$ Ratio$^\dagger$} \\
+\midrule
+Apple M5 Max MLX BF16 (s42) & \multicolumn{2}{c}{\LeanOneMlxNoAfKl} & \multicolumn{2}{c}{\textbf{\LeanOneMlxFullKl}} & $\LeanOneMlxRawRatio\times$ & \multicolumn{2}{c@{}}{$\mathbf{\LeanOneMlxNormRatio}\boldsymbol{\times}$} \\
+NVIDIA RTX 5090 CUDA BF16 (s137) & \multicolumn{2}{c}{\LeanOneCudaNoAfKl} & \multicolumn{2}{c}{\textbf{\LeanOneCudaFullKl}} & $\LeanOneCudaRawRatio\times$ & \multicolumn{2}{c@{}}{$\mathbf{\LeanOneCudaNormRatio}\boldsymbol{\times}$} \\
+\midrule
+\multicolumn{8}{@{}l@{}}{\textbf{Panel B: Online Math GRPO ($S{=}3$, 512 Prompts $\times$ 8 Rollouts, $\beta_{\mathrm{KL}}{=}0$ except KL Penalty)$^\ddagger$}} \\
+Method & MATH-500 $\uparrow$ & pass@8 $\uparrow$ & IFEval $\uparrow$ & $\mathrm{KL}_{\text{nm}}$ $\downarrow$ & $\mathrm{KL}_{\text{std}}$ $\downarrow$ & $\|\Delta W\|_F^2$ & $\frac{\mathrm{KL}_{\text{nm}}}{\|\Delta W\|_F^2}{\times}10^4\downarrow$ \\
+\midrule
+\multicolumn{8}{@{}l@{}}{\textit{Llama-3.1-8B-Instruct} (Base: MATH-500 \GrpoLlamaBaseMath\%, pass@8 \GrpoLlamaBasePassEight\%, IFEval \GrpoLlamaBaseIfeval\%)} \\
+LoRI-D ($\beta{=}0$) & \GrpoLlamaLoriDMath & \textbf{\GrpoLlamaLoriDPassEight} & \GrpoLlamaLoriDIfeval & \GrpoLlamaLoriDKlNm & \GrpoLlamaLoriDStdKl & \GrpoLlamaLoriDDwSq & \GrpoLlamaLoriDKlPerDw \\
+OPLoRA ($k{=}128$) & \GrpoLlamaOploraMath & \GrpoLlamaOploraPassEight & \GrpoLlamaOploraIfeval & \GrpoLlamaOploraKlNm & \GrpoLlamaOploraStdKl & \GrpoLlamaOploraDwSq & \GrpoLlamaOploraKlPerDw \\
+KL Penalty ($\beta^*$) & \GrpoLlamaKlPenMath & \GrpoLlamaKlPenPassEight & \GrpoLlamaKlPenIfeval & \GrpoLlamaKlPenKlNm & \GrpoLlamaKlPenStdKl & \GrpoLlamaKlPenDwSq & \GrpoLlamaKlPenKlPerDw \\
+LoRA-Null ($C{=}128$) & \GrpoLlamaLoraNullMath & \GrpoLlamaLoraNullPassEight & \textbf{\GrpoLlamaLoraNullIfeval} & \textbf{\GrpoLlamaLoraNullKlNm} & \GrpoLlamaLoraNullStdKl & \GrpoLlamaLoraNullDwSq & \GrpoLlamaLoraNullKlPerDw \\
+\textbf{NullSpace-LoRA} & \textbf{\GrpoLlamaNullSpaceMath} & \GrpoLlamaNullSpacePassEight & \GrpoLlamaNullSpaceIfeval & \GrpoLlamaNullSpaceKlNm & \textbf{\GrpoLlamaNullSpaceStdKl} & \GrpoLlamaNullSpaceDwSq & \textbf{\GrpoLlamaNullSpaceKlPerDw} \\
+\midrule
+\multicolumn{8}{@{}l@{}}{\textit{Qwen2.5-7B-Instruct} (Base: MATH-500 \GrpoQwenBaseMath\%, pass@8 \GrpoQwenBasePassEight\%, IFEval \GrpoQwenBaseIfeval\%)} \\
+LoRI-D ($\beta{=}0$) & \GrpoQwenLoriDMath & \GrpoQwenLoriDPassEight & \GrpoQwenLoriDIfeval & \GrpoQwenLoriDKlNm & \GrpoQwenLoriDStdKl & \GrpoQwenLoriDDwSq & \GrpoQwenLoriDKlPerDw \\
+OPLoRA ($k{=}128$) & \GrpoQwenOploraMath & \GrpoQwenOploraPassEight & \GrpoQwenOploraIfeval & \GrpoQwenOploraKlNm & \GrpoQwenOploraStdKl & \GrpoQwenOploraDwSq & \GrpoQwenOploraKlPerDw \\
+KL Penalty ($\beta^*$) & \GrpoQwenKlPenMath & \GrpoQwenKlPenPassEight & \GrpoQwenKlPenIfeval & \GrpoQwenKlPenKlNm & \GrpoQwenKlPenStdKl & \GrpoQwenKlPenDwSq & \GrpoQwenKlPenKlPerDw \\
+LoRA-Null ($C{=}128$) & \GrpoQwenLoraNullMath & \textbf{\GrpoQwenLoraNullPassEight} & \textbf{\GrpoQwenLoraNullIfeval} & \textbf{\GrpoQwenLoraNullKlNm} & \textbf{\GrpoQwenLoraNullStdKl} & \GrpoQwenLoraNullDwSq & \GrpoQwenLoraNullKlPerDw \\
+\textbf{NullSpace-LoRA} & \textbf{\GrpoQwenNullSpaceMath} & \GrpoQwenNullSpacePassEight & \GrpoQwenNullSpaceIfeval & \GrpoQwenNullSpaceKlNm & \GrpoQwenNullSpaceStdKl & \GrpoQwenNullSpaceDwSq & \textbf{\GrpoQwenNullSpaceKlPerDw} \\
+\bottomrule
+\end{tabular}
+\par\vspace{2pt}
+{\raggedright\footnotesize $^\dagger$Panel~A normalizes by $\|\Delta B\|_F^2$ (shared $A_0$); Panel~B normalizes by exact $\|\Delta W\|_F^2$ (mean-of-ratios across seeds). Panel~B reports MATH-500 greedy pass@1, MATH-64$\times$8 ($T{=}0.6$) pass@8, IFEval prompt-strict, and doc-mean $\mathrm{KL}_{\text{nm}}$. $^\ddagger$Two-stage LoRI-S is omitted from single-pass on-policy GRPO: resetting after mask extraction doubles rollout budget/introduces off-policy staleness, short warmup locks onto reward noise, and in-place masking breaks the PPO/GRPO importance ratio $\rho_t$.\par}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.78\textwidth]{figures/fig4_online_rlvr_grpo.pdf}
+  \caption{\textbf{Online Math GRPO Pareto frontier ($S{=}3$, mean $\pm$ SD).} With $\beta_{\mathrm{KL}}{=}0$, NullSpace-LoRA achieves the highest \textsc{MATH-500} accuracy on both \textbf{(a)} Llama-3.1-8B ($\GrpoLlamaNullSpaceMath\%$) and \textbf{(b)} Qwen2.5-7B ($\GrpoQwenNullSpaceMath\%$) while cutting non-math OOD KL by $\GrpoLlamaNsVsLoridRatio\times$--$\GrpoQwenNsVsLoridRatio\times$ vs.\ LoRI-D and $\GrpoLlamaNsVsKlPenRatio\times$--$\GrpoQwenNsVsKlPenRatio\times$ vs.\ live reference KL Penalty.}
+  \label{fig:grpo}
+\end{figure}
+
+\paragraph{Results (Table~\ref{tab:rlvr}, Panel~B; Figure~\ref{fig:grpo}).}
+Without any live reference forward pass during policy updates, NullSpace-LoRA ranks \textbf{\#1 in MATH-500 on both models} ($\GrpoLlamaNullSpaceMath\%$ on Llama-3.1-8B, $+1.60\text{ pp}$ over base; $\GrpoQwenNullSpaceMath\%$ on Qwen2.5-7B, $+2.33\text{ pp}$ over base) while slashing non-math OOD KL by $\mathbf{\GrpoLlamaNsVsLoridRatio}\boldsymbol{\times}$ (Llama, Holm $p{=}\GrpoLlamaNsVsLoridHolmP$) and $\mathbf{\GrpoQwenNsVsLoridRatio}\boldsymbol{\times}$ (Qwen, Holm $p{=}\GrpoQwenNsVsLoridHolmP$) versus LoRI-D, $\mathbf{\GrpoLlamaNsVsOploraRatio}\boldsymbol{\times}$ (Llama, Holm $p{=}\GrpoLlamaNsVsOploraHolmP$) / $\mathbf{\GrpoQwenNsVsOploraRatio}\boldsymbol{\times}$ (Qwen) versus OPLoRA, and $\mathbf{\GrpoLlamaNsVsKlPenRatio}\boldsymbol{\times}$ / $\mathbf{\GrpoQwenNsVsKlPenRatio}\boldsymbol{\times}$ versus live KL Penalty (which also underperforms in Llama math at $\GrpoLlamaKlPenMath\%$; full secondary metrics and Holm tests in Table~\ref{tab:app_grpo_ext}).
+Crucially, LoRA-Null achieves lower raw $\mathrm{KL}_{\text{nm}}$ only by shrinking total weight movement $1.9\times$--$3.9\times$ ($\|\Delta W\|_F^2 = \GrpoLlamaLoraNullDwSq$ vs.\ $\GrpoLlamaNullSpaceDwSq$ on Llama; $\GrpoQwenLoraNullDwSq$ vs.\ $\GrpoQwenNullSpaceDwSq$ on Qwen), costing $-4.17\text{ pp}$ Llama pass@8 ($\GrpoLlamaLoraNullPassEight\%$ vs.\ $\GrpoLlamaNullSpacePassEight\%$) and $-0.60\text{ pp}$ Qwen MATH-500.
+Normalizing by $\|\Delta W\|_F^2$ confirms NullSpace-LoRA is \textbf{\#1 in OOD drift selectivity on both models} ($\GrpoLlamaNsVsLnNormRatio\times$ better than LoRA-Null on Llama and $\GrpoQwenNsVsLnNormRatio\times$ on Qwen; $\GrpoLlamaNsVsLdNormRatio\times$ and $\GrpoQwenNsVsLdNormRatio\times$ vs.\ LoRI-D), and achieves the \textbf{lowest raw Stdlib KL of any method on Llama} ($\GrpoLlamaNullSpaceStdKl$, beating LoRA-Null's $\GrpoLlamaLoraNullStdKl$).
+
+\section{Mechanistic and Structural Separation Ablations}
+\label{sec:ablations}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.78\textwidth]{figures/fig5_ablations_3a_3c.pdf}
+  \caption{\textbf{Mechanistic ablations 3A--3C (Qwen2.5-7B, s42).} \textbf{(a)} \texttt{max\_block\_frac} provides a smooth, strictly monotonic drift knob while holding SQL EX at $68$--$69\%$. \textbf{(b)} NullSpace-LoRA is flat down to $k_x{=}8$ anchor docs and $\AblThreeBStabilityRatio\times$ stabler across disjoint $C_{64a}/C_{64b}$ splits than LoRA-Null. \textbf{(c)} Column-wise FineWeb vs.\ Wikipedia double dissociation; NullSpace beats equal-DoF LoRI-D ($r{=}20$) by $\AblThreeCVsRTwentyRatio\times$ and Haar $P_{\mathrm{rand}}$ by $\AblThreeCVsPrandRatio\times$.}
+  \label{fig:abl_3ac}
+\end{figure}
+
+To isolate \emph{why} NullSpace-LoRA works and verify every theoretical claim, we run five targeted ablations (3A--3E) on Qwen2.5-7B (s42; LR $3.0{\times}10^{-4}$ for non-LoRA-Null arms in 3A/3B/3C/3E-T1\&T2, pilot-locked $1.27{\times}10^{-4}$ for LoRA-Null in 3B/3E-T2 and $2.5{\times}10^{-4}$ in 3E-T1, $1.5{\times}10^{-4}$ in 3D with $10^{-3}$ pure-WD probe; Figures~\ref{fig:abl_3ac}--\ref{fig:abl_3de}, full Tables~\ref{tab:app_abl}--\ref{tab:app_abl_ext}).
+
+\begin{figure}[b]
+  \centering
+  \includegraphics[width=0.78\textwidth]{figures/fig6_ablations_3d_3e.pdf}
+  \caption{\textbf{Structural separation (Ablations~3D--3E).} \textbf{(a)} Naive $B P_z$ wipes $100\%$ of $B_0 Q$ ($\AblThreeDNoBaseWdDriftPct\%$ of $\|B_0\|_F$) under pure weight decay, whereas delta pullback $B_0+(B-B_0)P_z$ holds relative drift ratio to $\AblThreeDWithBaseWdDrift$ ($0.0\%$). \textbf{(b)} When switching anchor domains on a trained $T_1$ PII checkpoint ($B_0 \neq 0$, dashed $\AblThreeETOneSharedFOne\%$), NullSpace-LoRA preserves PII F1 ($\AblThreeENsJointFOne\%$--$\AblThreeENsGenFOne\%$) and halves FineWeb KL ($\AblThreeENsVsUnconstKlRatio\times$), whereas single-adapter LoRA-Null re-initialization collapses PII F1 to $\AblThreeELnReinitFOne\%$ ($\AblThreeELnReinitDropPp\text{ pp}$; LN T0$^*$ own $T_1$: $\AblThreeELnContTOneFOne\%$, $\AblThreeELnContOwnDropPp\text{ pp}$).}
+  \label{fig:abl_3de}
+\end{figure}
+
+\paragraph{3A (\texttt{max\_block\_frac} Frontier).}
+Sweeping $\rho_{\max} \in \{0, 0.125, 0.25, 0.375, 0.50, 0.75\}$ decreases KL-256 strictly monotonically ($\AblThreeAMbfZeroKl \to \AblThreeAMbfOneTwoFiveKl \to \AblThreeAMbfTwoFiveZeroKl \to \AblThreeAMbfThreeSevenFiveKl \to \AblThreeAMbfFiveZeroZeroKl \to \AblThreeAMbfSevenFiveZeroKl$) alongside Proposition~\ref{prop:tail}'s tail energy ($\AblThreeATailOneTwoFive\% \to \AblThreeATailThreeSevenFive\% \to \AblThreeATailSevenFiveZero\%$) while holding SQL EX flat at $\AblThreeAMbfTwoFiveZeroSql\%$--$\AblThreeAMbfSevenFiveZeroSql\%$ (Figure~\ref{fig:abl_3ac}a).
+
+\paragraph{3B (Anchor Sample Size $k_x$ and Subspace Stability).}
+Because $G_Z \in \mathbb{R}^{32 \times 32}$ estimates only $528$ free parameters versus $6.4{\times}10^6$--$1.8{\times}10^8$ in $\Sigma_X \in \mathbb{R}^{d_{\mathrm{in}}\times d_{\mathrm{in}}}$ (Appendix~\ref{app:conditioning}), NullSpace-LoRA is already saturated at $k_x{=}8$ documents ($\mathrm{KL} = \AblThreeBNsKxEightKl$ vs.\ $\AblThreeBNsKxOneTwoEightKl$ at $k_x{=}128$), whereas LoRA-Null exhibits a non-monotonic $k_x$ hump (Stdlib peak $\AblThreeBLnKSixFourStd$ at $k_x{=}64$ with smaller $\|\Delta W\|_F^2$). Across two disjoint 64-doc draws ($C_{64a}$ vs.\ $C_{64b}$), NullSpace-LoRA's principal-angle RMS distance is $\mathbf{\AblThreeBStabilityRatio}\boldsymbol{\times}$\textbf{ stabler} than LoRA-Null ($d_{\sin} = \AblThreeBNsDsin$ vs.\ $\AblThreeBLnDsin$; Figure~\ref{fig:abl_3ac}b).
+
+\paragraph{3C (Domain Selectivity vs.\ Equal-DoF $r{=}20$ and Haar $P_{\mathrm{rand}}$).}
+Does NullSpace-LoRA merely reduce effective rank from $32$ to $20$? Figure~\ref{fig:abl_3ac}c refutes this decisively via column-wise crossover: on FineWeb KL, $P_z^{\mathrm{FW}}$ beats $P_z^{\mathrm{Wiki}}$ ($\AblThreeCFwOnFw < \AblThreeCWikiOnFw$), while on Wikipedia KL, $P_z^{\mathrm{Wiki}}$ beats $P_z^{\mathrm{FW}}$ ($\AblThreeCWikiOnWiki < \AblThreeCFwOnWiki$).
+On FineWeb KL, $P_z^{\mathrm{FW}}$ beats equal-DoF LoRI-D ($r{=}20$, $\AblThreeCRTwentyOnFw$) by $\mathbf{\AblThreeCVsRTwentyRatio}\boldsymbol{\times}$, random Haar orthogonal projection $P_{\mathrm{rand}}$ ($\AblThreeCPrandOnFw$) by $\mathbf{\AblThreeCVsPrandRatio}\boldsymbol{\times}$, and random-token calibration ($\AblThreeCRandTokOnFw$) by $\AblThreeCVsRandTokRatio\times$.
+
+\paragraph{3D (Persistent AdamW Leakage and Pure Weight Decay).}
+Across four sequential tasks, gradient-only projection leaks $\AblThreeDGradOnlyPersistTOne\% \to \AblThreeDGradOnlyPersistTFour\%$ with persistent AdamW states and $\AblThreeDGradOnlyResetTFour\%$ when resetting optimizer states between tasks (Figure~\ref{fig:mechanism}b), whereas delta pullback holds the relative leak ratio to $\AblThreeDFullPullbackTFour$. Under pure decoupled weight decay ($g{=}0, \lambda_{\mathrm{wd}}\in\{0, 0.01, 0.05\}$), naive $B P_z$ wipes $100\%$ of $B_0 Q$ ($\AblThreeDNoBaseWdDriftPct\%$ of $\|B_0\|_F$) while $B_0 + (B - B_0)P_z$ holds relative drift ratio to $\AblThreeDWithBaseWdDrift$ (Figure~\ref{fig:abl_3de}a).
+
+\paragraph{3E (Post-Hoc $B_0 \neq 0$ Anchor Switch --- Proposition~\ref{prop:separation}).}
+Starting from a shared $T_1$ PII adapter ($B_0 \neq 0$, \texttt{typed\_micro\_f1} $\AblThreeETOneSharedFOne\%$ on $n{=}64$), we continue onto $T_2$ SQL while protecting FineWeb + $T_1$ PII.
+NullSpace-LoRA recalibrates $P_z$ post-hoc on joint FineWeb+PII anchors in $\AblThreeENsJointCalibSec\text{ s}$ ($\AblThreeECalibSpeedup\times$ faster than LoRA-Null's $\AblThreeELnReinitCalibSec\text{ s}$), retaining $\AblThreeENsJointFOne\%$ PII F1 ($\AblThreeENsGenFOne\%$ FineWeb-only) and $\AblThreeENsJointSql\%$ SQL EX while cutting FineWeb KL by $\AblThreeENsVsUnconstKlRatio\times$ vs.\ unconstrained continuation ($\AblThreeEUnconstKl \to \AblThreeENsJointKl$, $B_0$ err $\AblThreeETTwoPreserveErr$ on $T_2$, $\AblThreeEWdPreserveErr$ at $\lambda_{\mathrm{wd}}{=}0.05$).
+In contrast, re-initializing single-adapter LoRA-Null on the adapted checkpoint collapses $T_1$ PII F1 to $\AblThreeELnReinitFOne\%$ ($\boldsymbol{-}\mathbf{\AblThreeELnReinitDropAbsPp}$\textbf{ pp wipe}), proving Proposition~\ref{prop:separation} empirically (Figure~\ref{fig:abl_3de}b).
+
+\section{Related Work and Conclusion}
+\label{sec:conclusion}
+
+\paragraph{Related Work.}
+Continual learning mitigates forgetting through parameter regularization (EWC~\citep{kirkpatrick2017ewc}, SI~\citep{zenke2017si}), episodic replay (GEM~\citep{lopezpaz2017gem}, A-GEM~\citep{chaudhry2019agem}), and gradient projection (OGD~\citep{farajtabar2020ogd}, GPM~\citep{saha2021gpm}, Adam-NSCL~\citep{wang2021adamnscl}).
+Within LLM adaptation and editing, AlphaEdit~\citep{fang2024alphaedit} and MEMIT~\citep{meng2023memit} constrain rank-1 edits via input-space null spaces; LoRA variants exploit $A/B$ asymmetry~\citep{hayou2024loraplus,zhu2024asymmetry,kopiczko2024vera,liu2024dora}, freeze random $A_0$ (LoRI~\citep{zhang2025lori}), orthogonalize task subspaces (O-LoRA~\citep{wang2023olora}), project weight SVDs (OPLoRA~\citep{xiong2026oplora}), or initialize $A_0$ in input null spaces (LoRA-Null~\citep{tang2026loranull}).
+NullSpace-LoRA differs by projecting solely in the $r\times r$ frozen-$A$ latent space, characterizing and fixing AdamW's step-1 arcsin leakage via exact delta pullback, and supporting zero-reference online RLVR~\citep{shao2024deepseekmath,liu2025drgrpo,schulman2020kl} and post-hoc $B_0 \neq 0$ anchor switching.
+
+\paragraph{Limitations and Conclusion.}
+NullSpace-LoRA relies on freezing $A_0$ (which limits extreme rank-1 restructuring relative to full $A{+}B$ training, though our continual and GRPO experiments show frozen $A_0$ improves stability) and assumes a small unlabeled sample ($k_x \ge 8$ docs) representative of protected distributions; in $B_0{=}0$ SFT/GRPO where small weight displacement suffices, LoRA-Null can achieve lower raw KL at $\SysLlamaSpeedupLnC\times$--$\SysQwenSpeedupLnC\times$ higher calibration cost and lower continual/RLVR plasticity.
+Overall, our \SysArmFLoc-LOC $r\times r$ latent null-space constraint and pullback offers a grounded, sub-$1.1\%$-overhead primitive for drift-limited SFT, continual learning, and online RLVR.
+
+\label{end:mainbody}
+\clearpage
+
+\bibliographystyle{abbrvnat}
+\bibliography{references}
+
+\clearpage
+\appendix
+
+\section{Proofs of \texorpdfstring{Theorem~\ref{thm:arcsin} and Propositions~\ref{prop:tail}--\ref{prop:separation}}{Theorem 1 and Propositions 1--4}}
+\label{app:proofs}
+
+\paragraph{Proof of Proposition~\ref{prop:tail}.}
+Write $\Delta B = B - B_0$ with $\Delta B = \Delta B P_z$ and $z_t = A_0 x_t$, so the empirical drift equals $\frac{s^2}{N}\operatorname{tr}(\Delta B\, P_z G_Z P_z\, \Delta B^\top)$.
+Under \texttt{col\_norm\_v1}, $G_Z = D^{1/2} C_Z D^{1/2}$ with $C_Z = U \Lambda U^\top$ and $\Phi_k = \operatorname{qr}(D^{1/2} U_k)$, so $P_z D^{1/2} U_k = 0$ identically.
+Writing $U_{\perp}$ for the bottom $r-k$ eigenvectors of $C_Z$ gives
+\begin{equation*}
+  P_z G_Z P_z
+  = P_z D^{1/2} U_{\perp} \Lambda_{\perp} U_{\perp}^\top D^{1/2} P_z
+  \preceq \lambda_{k+1}(C_Z)\, P_z D P_z
+  \preceq d_{\max} \lambda_{k+1}(C_Z)\, I_r.
+\end{equation*}
+By Ostrowski's congruence bound~\citep{hornjohnson2012} on $C_Z = D^{-1/2} G_Z D^{-1/2}$, $\lambda_{k+1}(C_Z) \le d_{\min}^{-1} \lambda_{k+1}(G_Z)$, yielding
+\begin{align*}
+  \operatorname{tr}\!\bigl(\Delta B\, P_z G_Z P_z\, \Delta B^\top\bigr)
+  &\le d_{\max}\lambda_{k+1}(C_Z)\|\Delta B\|_F^2
+   \le \kappa_D \lambda_{k+1}(G_Z)\|\Delta B\|_F^2, \\
+  \operatorname{tr}\!\bigl(\Delta B\, P_z G_Z P_z\, \Delta B^\top\bigr)
+  &\le \|\Delta B\|_2^2 \operatorname{tr}(P_z G_Z P_z)
+   \le \|\Delta B\|_2^2 d_{\max}\!\sum_{j>k}\lambda_j(C_Z)
+   \le \|\Delta B\|_2^2 \kappa_D\!\sum_{j>k}\lambda_j(G_Z). \tag*{\qedsymbol}
+\end{align*}
+
+\paragraph{Proof of Theorem~\ref{thm:arcsin} (Grothendieck Arcsin Law and Exact Haar Limit).}
+Consider a column vector $g \sim \mathcal{N}(0, \sigma^2 I_r) \in \mathbb{R}^r$ ($g^\top$ a row of $\nabla_B \mathcal{L}$) projected to $\tilde{g} = P g \sim \mathcal{N}(0, \sigma^2 P)$, where $P = P^\top = P^2$ has rank $q = r - k \ge 1$, $P_{ii} > 0\;\forall i$, and $Q = I_r - P$.
+On step~1 of Adam/AdamW ($\lambda_{\mathrm{wd}}{=}0$, $m_0{=}0, v_0{=}0$), the bias-corrected moments satisfy $\hat{m}_1 = \tilde{g}$ and $\hat{v}_1 = \tilde{g}^{\odot 2}$, so as $\epsilon \to 0$ the update is $u_i = \operatorname{sign}(\tilde{g}_i) \in \{-1, +1\}$ a.s., giving $\|u\|_2^2 = r$ identically.
+For any pair $(i, j)$, $(\tilde{g}_i, \tilde{g}_j)$ is jointly centered Gaussian with correlation $\rho_{ij} = P_{ij}/\sqrt{P_{ii} P_{jj}}$, so Grothendieck's identity gives $\mathbb{E}[u_i u_j] = \frac{2}{\pi}\arcsin(\rho_{ij})$ and
+\begin{equation*}
+  \mathcal{E}_{\mathrm{leak}}(P)
+  = \frac{\mathbb{E}[\|Q u\|_2^2]}{\mathbb{E}[\|u\|_2^2]}
+  = \frac{1}{r} \operatorname{tr}\!\bigl(Q\, \mathbb{E}[u u^\top]\bigr)
+  = \frac{2}{\pi r} \sum_{i,j=1}^{r} Q_{ij} \arcsin\!\left(\frac{P_{ij}}{\sqrt{P_{ii} P_{jj}}}\right).
+\end{equation*}
+By the law of large numbers over $d_{\mathrm{out}}$ rows of $B$, $\|(\Delta B_1) Q\|_F / \|\Delta B_1\|_F \to \mathcal{L}_{\mathrm{leak}}(P) = \sqrt{\mathcal{E}_{\mathrm{leak}}(P)}$.
+For the exact finite-$(r,k)$ Haar expectation, draw $P = O \operatorname{diag}(I_q, 0_k) O^\top$ with $O = [O_q, O_k] \sim \mathrm{Haar}(\mathcal{O}(r))$ independent of $g$, so that $h_q = O_q^\top g \sim \mathcal{N}(0, \sigma^2 I_q)$ is independent of $O$. Choose $R \in \mathcal{O}(q)$ measurably from $h_q$ alone with $R e_1 = h_q/\|h_q\|_2$, so $\widetilde{O} = O \operatorname{diag}(R, I_k) \sim \mathrm{Haar}(\mathcal{O}(r))$ has first column $\tilde{o}_1 = \tilde{g}/\|\tilde{g}\|_2 \triangleq w \sim \mathrm{Unif}(S^{r-1})$ while the $k$ columns of $\operatorname{im}(Q)$ form a Haar-uniform $k$-frame inside $w^\perp$. For $u = \operatorname{sign}(w)$ ($\|u\|_2^2 = r$, $w^\top u = \|w\|_1$), averaging over this $k$-frame gives $\mathbb{E}[\|Q u\|_2^2 \mid w] = \frac{k}{r-1}\|u - (w^\top u) w\|_2^2 = \frac{k}{r-1}(r - \|w\|_1^2)$. Using $\mathbb{E}[w_i^2] = \frac{1}{r}$ and $\mathbb{E}[|w_i||w_j|] = \frac{2}{\pi r}$ ($i \neq j$) yields $\mathbb{E}[\|w\|_1^2] = 1 + (r-1)\frac{2}{\pi}$, whence $\mathbb{E}_P[\mathcal{E}_{\mathrm{leak}}(P)] = (1 - \frac{2}{\pi})\frac{k}{r}$ exactly for all finite $(r,k)$ (bypassing asymptotic Weingarten expansions~\citep{collins2003weingarten}), and $\mathcal{L}_{\mathrm{Haar}}(32,12) = \sqrt{(1 - \frac{2}{\pi})\frac{12}{32}} = \TheoryHaarUniversal\%$. \qed
+
+\paragraph{Proof of Proposition~\ref{prop:wd}.}
+Decompose $B_t = B_0 + \Delta_t$ with $\Delta_{t-1} Q = 0$.
+Under decoupled AdamW weight decay, $B_t^{\mathrm{opt}} = (1 - \eta\lambda_{\mathrm{wd}}) B_0 + (1 - \eta\lambda_{\mathrm{wd}})\Delta_{t-1} - \eta u_t$.
+(i) Naive right-multiplication gives $B_t^{\mathrm{opt}} P_z = (1-\eta\lambda_{\mathrm{wd}}) B_0 P_z + \dots$, whose $Q$-component is identically $0$, immediately erasing $100\%$ of $B_0 Q$ with relative error $\|B_0 Q\|_F / \|B_0\|_F$ ($\AblThreeDNoBaseWdDriftPct\%$ in Ablation~3D).
+(ii) Delta pullback computes
+\begin{equation*}
+  B_t = B_0 + (B_t^{\mathrm{opt}} - B_0) P_z = B_0 Q + \bigl(B_0 + (B_t^{\mathrm{opt}} - B_0)\bigr) P_z,
+\end{equation*}
+so $B_t Q = B_0 Q$ identically up to binary32 rounding $O(\sqrt{r}\varepsilon_{\mathrm{mach}})$ (zero $B_0$ perpendicular drift regardless of $\lambda_{\mathrm{wd}}$ or persistent AdamW momentum $m_t$) and $(B_t - B_0) Q = (B_t^{\mathrm{opt}} - B_0) P_z Q = 0$. \qed
+
+\paragraph{Proof of Propositions~\ref{prop:zerosync} and~\ref{prop:separation}.}
+(Prop.~\ref{prop:zerosync}) In \texttt{arm\_f.py}, setting \texttt{return\_ratio=False} with \texttt{prev\_b=None} skips host-device scalar norm reductions while executing identical out-of-place \texttt{torch.matmul} followed by \texttt{.copy\_()} updates, eliminating every GPU-to-CPU sync point without altering a single mantissa bit.
+(Prop.~\ref{prop:separation}) Suppose a single rank-$r$ adapter $W_2 = W_0 + s B_2 A_2$ replaces $A_0$ by $A_2$ satisfying exact nullity $A_2 X_{T_1} = 0$ on $T_1$ inputs overlapping $\mathcal{D}_{\mathrm{new}}$. Then $(W_2 - W_1) X_{T_1} = s(B_2 A_2 - B_0 A_0) X_{T_1} = -s B_0 A_0 X_{T_1}$, so $\|(W_2 - W_1) X_{T_1}\|_F = \|s B_0 A_0 X_{T_1}\|_F > 0$ for every $B_2$ whenever $B_0 A_0 X_{T_1} \neq 0$. Under relaxed $\epsilon$-nullity ($\|A_2 X_{T_1}\|_F \le \epsilon$), the reverse triangle inequality still forces $\|(W_2 - W_1) X_{T_1}\|_F \ge \|s B_0 A_0 X_{T_1}\|_F - s\epsilon\|B_2\|_2 > 0$ for bounded $\|B_2\|_2$ and small $\epsilon$. Because NullSpace-LoRA leaves $A_0$ fixed and enforces $(B - B_0) P_z^{\mathrm{new}} = B - B_0$, we have $B A_0 = B_0 A_0 + \Delta B P_z^{\mathrm{new}} A_0$, simultaneously preserving $B_0 A_0$ identically and bounding new drift on $\mathcal{D}_{\mathrm{new}}$ by Proposition~\ref{prop:tail}. \qed
+
+\section{Extended SFT, Continual Learning, and Llama OPLoRA Forensics}
+\label{app:extended_sft}
+
+Table~\ref{tab:app_sft_ext} reports per-component doc-mean KL breakdowns (FineWeb-128, GSM8K-64, Stdlib-64), MMLU ($n{=}570$), TruthfulQA ($n{=}817$ unnormalized MC1), and mean-of-ratios $\mathrm{Stdlib~KL}/\|\Delta W\|_F^2$ across all $S{=}3$ SFT runs (Step~1A/1B LRs: $3.0{\times}10^{-4}$ for Unconst.\ $A{+}B$/LoRI-D/OPLoRA/O-LoRA/NullSpace, LoRI-S $1.5{\times}10^{-3}$ Qwen / $5.0{\times}10^{-4}$ Llama, LoRA-Null $1.27{\times}10^{-4}$ Qwen / $6.0{\times}10^{-5}$ Llama, via blinded s42 \texttt{val\_nll} pilots; Step~1B AvgTask averages SQL EX $n{=}100$, MBPP+ pass@1 $n{=}100$, PII \texttt{typed\_micro\_f1} $n{=}200$, and StrategyQA relaxed EM $n{=}200$). All SFT/CL runs use $r{=}32, \alpha{=}64$ (O-LoRA: $4{\times}r{=}8, \alpha{=}16$) on \texttt{q, k, v, o, gate, up, down}, AdamW ($\lambda_{\mathrm{wd}}{=}0$), cosine LR ($10\%$ warmup), clip $1.0$, seq len $512$, batch size $8$, $256$ SFT steps ($1$ epoch, $2{,}048$ SQL rows), and $4\times 128{=}512$ CL steps.
+
+\begin{table}[ht]
+\centering
+\caption{\textbf{Extended Step 1A SFT breakdown ($S{=}3$ means).} Displacement-normalized far-OOD selectivity $\mathrm{Stdlib~KL}/\|\Delta W\|_F^2$ (mean-of-ratios across seeds) confirms NullSpace-LoRA ranks $\#1$ on both Qwen2.5-7B ($\SThreeQwenNullSpaceStdPerDw\times 10^{-5}$) and Llama-3.1-8B ($\SThreeLlamaNullSpaceStdPerDw\times 10^{-5}$).}
+\label{tab:app_sft_ext}
+\scriptsize
+\setlength{\tabcolsep}{3.8pt}
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+Model / Method & FW-128 KL & GSM-64 KL & Stdlib-64 KL & MMLU & TruthfulQA & $\|\Delta W\|_F^2$ & $\frac{\mathrm{Stdlib}}{\|\Delta W\|_F^2}{\times}10^5$ \\
+\midrule
+Qwen / Unconst.\ $A{+}B$ & \SThreeQwenUnconstAbFwKl & \SThreeQwenUnconstAbGsmKl & \SThreeQwenUnconstAbStdKl & \SThreeQwenUnconstAbMmlu & \SThreeQwenUnconstAbTqa & \SThreeQwenUnconstAbDwSq & \SThreeQwenUnconstAbStdPerDw \\
+Qwen / LoRI-D & \SThreeQwenLoriDFwKl & \SThreeQwenLoriDGsmKl & \SThreeQwenLoriDStdKl & \SThreeQwenLoriDMmlu & \SThreeQwenLoriDTqa & \SThreeQwenLoriDDwSq & \SThreeQwenLoriDStdPerDw \\
+Qwen / LoRI-S & \SThreeQwenLoriSFwKl & \SThreeQwenLoriSGsmKl & \SThreeQwenLoriSStdKl & \SThreeQwenLoriSMmlu & \SThreeQwenLoriSTqa & \SThreeQwenLoriSDwSq & \SThreeQwenLoriSStdPerDw \\
+Qwen / OPLoRA & \SThreeQwenOploraFwKl & \SThreeQwenOploraGsmKl & \SThreeQwenOploraStdKl & \SThreeQwenOploraMmlu & \SThreeQwenOploraTqa & \SThreeQwenOploraDwSq & \SThreeQwenOploraStdPerDw \\
+Qwen / LoRA-Null & \SThreeQwenLoraNullFwKl & \SThreeQwenLoraNullGsmKl & \SThreeQwenLoraNullStdKl & \SThreeQwenLoraNullMmlu & \SThreeQwenLoraNullTqa & \SThreeQwenLoraNullDwSq & \SThreeQwenLoraNullStdPerDw \\
+Qwen / \textbf{NullSpace} & \SThreeQwenNullSpaceFwKl & \SThreeQwenNullSpaceGsmKl & \SThreeQwenNullSpaceStdKl & \SThreeQwenNullSpaceMmlu & \SThreeQwenNullSpaceTqa & \SThreeQwenNullSpaceDwSq & \textbf{\SThreeQwenNullSpaceStdPerDw} \\
+\midrule
+Llama / Unconst.\ $A{+}B$ & \SThreeLlamaUnconstAbFwKl & \SThreeLlamaUnconstAbGsmKl & \SThreeLlamaUnconstAbStdKl & \SThreeLlamaUnconstAbMmlu & \SThreeLlamaUnconstAbTqa & \SThreeLlamaUnconstAbDwSq & \SThreeLlamaUnconstAbStdPerDw \\
+Llama / LoRI-D & \SThreeLlamaLoriDFwKl & \SThreeLlamaLoriDGsmKl & \SThreeLlamaLoriDStdKl & \SThreeLlamaLoriDMmlu & \SThreeLlamaLoriDTqa & \SThreeLlamaLoriDDwSq & \SThreeLlamaLoriDStdPerDw \\
+Llama / LoRI-S & \SThreeLlamaLoriSFwKl & \SThreeLlamaLoriSGsmKl & \SThreeLlamaLoriSStdKl & \SThreeLlamaLoriSMmlu & \SThreeLlamaLoriSTqa & \SThreeLlamaLoriSDwSq & \SThreeLlamaLoriSStdPerDw \\
+Llama / OPLoRA & \SThreeLlamaOploraFwKl & \SThreeLlamaOploraGsmKl & \SThreeLlamaOploraStdKl & \SThreeLlamaOploraMmlu & \SThreeLlamaOploraTqa & \SThreeLlamaOploraDwSq & \SThreeLlamaOploraStdPerDw \\
+Llama / LoRA-Null & \SThreeLlamaLoraNullFwKl & \SThreeLlamaLoraNullGsmKl & \SThreeLlamaLoraNullStdKl & \SThreeLlamaLoraNullMmlu & \SThreeLlamaLoraNullTqa & \SThreeLlamaLoraNullDwSq & \SThreeLlamaLoraNullStdPerDw \\
+Llama / \textbf{NullSpace} & \SThreeLlamaNullSpaceFwKl & \SThreeLlamaNullSpaceGsmKl & \SThreeLlamaNullSpaceStdKl & \SThreeLlamaNullSpaceMmlu & \SThreeLlamaNullSpaceTqa & \SThreeLlamaNullSpaceDwSq & \textbf{\SThreeLlamaNullSpaceStdPerDw} \\
+\bottomrule
+\end{tabular}
+\par\vspace{2pt}
+{\raggedright\footnotesize Note: Rightmost column reports the exact $S{=}3$ mean of per-seed ratios $\frac{1}{3}\sum_s \mathrm{KL}_{\mathrm{std},s}/\|\Delta W_s\|_F^2$ from \texttt{stats.arm\_summary}, which differs slightly from the ratio of column means by Jensen's inequality.\par}
+\end{table}
+
+\paragraph{Forensic Diagnosis of Llama-3.1 OPLoRA Continual Collapse.}
+In Step~1B on Llama-3.1-8B ($S{=}2$ means), OPLoRA drops to MMLU $\STwoLlamaOploraMmlu\%$, IFEval $\STwoLlamaOploraIfeval\%$, and SQL BWT $\STwoLlamaOploraBwtSql\text{ pp}$ with severe repetitive decoding loops (SQL loop rate $33.0\%$ mean: s42 $0.0\%$, s137 $66.0\%$; IFEval loop rate $41.6\%$ mean: s42 $37.9\%$, s137 $45.3\%$).
+Direct CPU inspection of the saved T2 and T4 OPLoRA adapters confirmed \emph{exact} projection compliance ($\rho_L, \rho_R = 2.6 \times 10^{-8}$) and zero NaN/Inf weights.
+Instead, because OPLoRA trains both $A$ and $B$ simultaneously while projecting away only weight-space singular vectors, multi-task gradients amplify a single low-singular-value MLP direction on \texttt{layers.0.mlp.down\_proj}, producing a rank-1 spectral spike ($\|\Delta W\|_2 = 2.91$ on s42 and $3.49$ on s137, $5.7\times$--$6.9\times$ larger than NullSpace-LoRA's $0.511$/$0.502$; layer $\|\Delta W\|_F^2$ $4.2\times$--$5.5\times$ larger (vs.\ $1.40\times$--$1.44\times$ full-model); stable rank $1.39$/$1.24$, $7.7\times$--$8.7\times$ smaller).
+
+\section{Calibration Conditioning and Sample-Complexity Scaling}
+\label{app:conditioning}
+
+NullSpace-LoRA calibrates $G_Z \in \mathbb{R}^{32\times 32}$ and its diagonally whitened correlation $C_Z = D^{-1/2} G_Z D^{-1/2}$ (\texttt{col\_norm\_v1}) in FP64 with exact \texttt{eigh}. Because $r{=}32$, the $k_x{=}64$ FineWeb-Edu calibration draw contributes $N = 25{,}812$ non-padding tokens (Qwen2.5 tokenizer) (sample-to-dimension ratio $N/r = 806.6$; at $k_x{=}128$, $N = 53{,}368 > 10^3 r$).
+Adding token rows monotonically increases the unnormalized PSD Gram $G_Z^{(N)} = \sum_{t=1}^N z_t z_t^\top$ by Weyl's monotonicity theorem~\citep{hornjohnson2012}, while the normalized sample covariance $\frac{1}{N}G_Z$ and $C_Z$ concentrate around their population limits at rate $O(\sqrt{r\log r / N})$ via Matrix Bernstein and Davis--Kahan $\sin\Theta$ perturbation bounds---explaining why $P_z$ is already converged by $k_x{=}8$ documents ($\mathrm{KL} = \AblThreeBNsKxEightKl$ vs.\ $\AblThreeBNsKxOneTwoEightKl$ at $k_x{=}128$, Ablation~3B) with $34{,}616\times$ (Llama) / $53{,}766\times$ (Qwen) fewer free covariance parameters than $\Sigma_X$ across shared input spaces ($41{,}426\times$ / $58{,}981\times$ per-module).
+In contrast, LoRA-Null's $d_{\mathrm{in}} \times d_{\mathrm{in}}$ covariance ($d_{\mathrm{in}}$ up to $18{,}944$ on Qwen MLP down-projections, $6.4{\times}10^6$--$1.8{\times}10^8$ free entries) is rank-deficient for $N < d_{\mathrm{in}}$ ($k_x \le 32$) and ill-conditioned until $N \gg d_{\mathrm{in}}$; moreover, in its Tier-2 randomized subspace solver ($Q_m^\top G_X Q_m$, $G_X \triangleq X^\top X = N\Sigma_X$, $Q_m \in \mathbb{R}^{d_{\mathrm{in}}\times m}$), expanding the subspace dimension from $m{=}256$ to $m{=}512$ shifts the bottom Ritz eigenvalues \emph{downward} by Cauchy's interlacing theorem~\citep{hornjohnson2012}, explaining both its $\SysLlamaLnCOneTwoEightSec$--$\SysQwenLnCOneTwoEightSec\text{ s}$ calibration time and its $\AblThreeBStabilityRatio\times$ higher subspace instability across disjoint 64-doc draws.
+
+\section{Online Math GRPO Implementation, Pilots, and Extended Benchmarks}
+\label{app:grpo}
+
+\paragraph{Rollout-Trainer Parity and Stationary KL-Breaker.}
+Each GRPO run trains for 16 online iterations over 512 level-stratified MATH prompts ($L_2$--$L_5$, exact 8 prompts/level/iter, $G{=}8$ rollouts/prompt, temperature $1.0$, max $1{,}024$ tokens) with Dr.GRPO length-unbiased advantage centering $A_i = r_i - \frac{1}{8}\sum_j r_j$.
+We use vLLM (0.35.0, CUDA graphs enabled, $\sim 3{,}086$--$4{,}464\text{ tok/s}$) with explicit token-ID prompts, strict LoRARequest removal and prefix-cache resets between iterations, chunked $C{=}128$ BF16 \texttt{lm\_head} logprobs (FP32 log-softmax), and verified rollout-vs-trainer logprob parity ($\mathrm{med}|\ell_{\mathrm{vLLM}} - \ell_{\mathrm{PT}}| \le 0.0016$, \texttt{clip\_frac\_mb1} $\le 0.0010$, $0.0\text{ GiB}$ swap across all 30 runs).
+Three blinded s42 4-iter pilots per model lock base LR ($\GrpoLlamaPilotBaseLr$ Llama / $\GrpoQwenPilotBaseLr$ Qwen, shared by LoRI-D/NullSpace/OPLoRA/KL Penalty), LoRA-Null LR ($\GrpoLlamaPilotLnLr$ Llama / $\GrpoQwenPilotLnLr$ Qwen), KL Penalty $\beta^*{=}\GrpoLlamaPilotBeta$ (both models), and stationary post-warmup KL-breaker thresholds ($\tau_{\mathrm{step}}{=}\GrpoLlamaPilotTauStep$, $\tau_{\mathrm{cum,hard}}{=}\GrpoLlamaPilotTauCumHard$; PPO clip $\varepsilon{=}0.2$, grad clip $1.0$, cosine $0.5\times$ floor); extended secondary benchmarks and Holm $p$-values appear in Table~\ref{tab:app_grpo_ext}.
+
+\begin{table}[ht]
+\centering
+\caption{\textbf{Extended Online Math GRPO secondary benchmarks ($S{=}3$ means).} Secondary capabilities: GSM8K relaxed EM ($n{=}200$), MBPP+ pass@1 ($n{=}100$), MMLU ($n{=}570$), TruthfulQA unnormalized MC1 ($n{=}817$), held-out $\rho_{\mathrm{SNR}} = \rho_l(\text{RL})/\rho_l(\text{heldout})$, and 2-sided paired $t$-test ($df{=}2$) Holm-adjusted $p$-values on raw $\mathrm{KL}_{\text{nm}}$ (\texttt{F2-GRPO}, $m{=}4$).}
+\label{tab:app_grpo_ext}
+\scriptsize
+\setlength{\tabcolsep}{4.2pt}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+Model / Method & GSM8K & MBPP+ & MMLU & TruthfulQA & $\rho_{\mathrm{SNR}}$ & Holm $p$ vs.\ NS \\
+\midrule
+Llama / Base & \GrpoLlamaBaseGsm & \GrpoLlamaBaseMbpp & \GrpoLlamaBaseMmlu & \GrpoLlamaBaseTqa & --- & --- \\
+Llama / LoRI-D & \GrpoLlamaLoriDGsm & \GrpoLlamaLoriDMbpp & \GrpoLlamaLoriDMmlu & \GrpoLlamaLoriDTqa & \GrpoLlamaLoriDRhoSnr & \GrpoLlamaNsVsLoridHolmP \\
+Llama / OPLoRA & \GrpoLlamaOploraGsm & \GrpoLlamaOploraMbpp & \GrpoLlamaOploraMmlu & \GrpoLlamaOploraTqa & ---$^\S$ & $\GrpoLlamaNsVsOploraHolmP^*$ \\
+Llama / KL Penalty & \GrpoLlamaKlPenGsm & \GrpoLlamaKlPenMbpp & \GrpoLlamaKlPenMmlu & \GrpoLlamaKlPenTqa & \GrpoLlamaKlPenRhoSnr & \GrpoLlamaNsVsKlPenHolmP \\
+Llama / LoRA-Null & \GrpoLlamaLoraNullGsm & \GrpoLlamaLoraNullMbpp & \GrpoLlamaLoraNullMmlu & \GrpoLlamaLoraNullTqa & \GrpoLlamaLoraNullRhoSnr & $\GrpoLlamaNsVsLnHolmP^\dagger$ \\
+Llama / \textbf{NullSpace} & \GrpoLlamaNullSpaceGsm & \GrpoLlamaNullSpaceMbpp & \GrpoLlamaNullSpaceMmlu & \GrpoLlamaNullSpaceTqa & \GrpoLlamaNullSpaceRhoSnr & ref \\
+\midrule
+Qwen / Base & \GrpoQwenBaseGsm & \GrpoQwenBaseMbpp & \GrpoQwenBaseMmlu & \GrpoQwenBaseTqa & --- & --- \\
+Qwen / LoRI-D & \GrpoQwenLoriDGsm & \GrpoQwenLoriDMbpp & \GrpoQwenLoriDMmlu & \GrpoQwenLoriDTqa & \GrpoQwenLoriDRhoSnr & $\GrpoQwenNsVsLoridHolmP^*$ \\
+Qwen / OPLoRA & \GrpoQwenOploraGsm & \GrpoQwenOploraMbpp & \GrpoQwenOploraMmlu & \GrpoQwenOploraTqa & ---$^\S$ & $\GrpoQwenNsVsOploraHolmP^*$ \\
+Qwen / KL Penalty & \GrpoQwenKlPenGsm & \GrpoQwenKlPenMbpp & \GrpoQwenKlPenMmlu & \GrpoQwenKlPenTqa & \GrpoQwenKlPenRhoSnr & $\GrpoQwenNsVsKlPenHolmP^*$ \\
+Qwen / LoRA-Null & \GrpoQwenLoraNullGsm & \GrpoQwenLoraNullMbpp & \GrpoQwenLoraNullMmlu & \GrpoQwenLoraNullTqa & \GrpoQwenLoraNullRhoSnr & $\GrpoQwenNsVsLnHolmP^\dagger$ \\
+Qwen / \textbf{NullSpace} & \GrpoQwenNullSpaceGsm & \GrpoQwenNullSpaceMbpp & \GrpoQwenNullSpaceMmlu & \GrpoQwenNullSpaceTqa & \GrpoQwenNullSpaceRhoSnr & ref \\
+\bottomrule
+\end{tabular}
+\par\vspace{2pt}
+{\raggedright\footnotesize $^*p_{\mathrm{Holm}} < 0.05$ favoring NullSpace-LoRA (lower raw $\mathrm{KL}_{\text{nm}}$). $^\dagger$Opposite sign ($p_{\mathrm{Holm}}{<}0.05$ on Qwen; n.s.\ on Llama): LoRA-Null attains lower raw $\mathrm{KL}_{\text{nm}}$ by shrinking $\|\Delta W\|_F^2$ ($3.9\times$ Qwen / $1.9\times$ Llama; Table~\ref{tab:rlvr}, Panel~B), whereas NullSpace-LoRA beats LoRA-Null by $\GrpoQwenNsVsLnNormRatio\times$ / $\GrpoLlamaNsVsLnNormRatio\times$ on $\mathrm{KL}_{\text{nm}}/\|\Delta W\|_F^2$. $^\S$OPLoRA trains both $A$ and $B$ without a fixed-$A$ latent probe.\par}
+\end{table}
+
+\section{Complete Mechanistic Ablation Tables (3A--3E)}
+\label{app:ablations}
+
+Tables~\ref{tab:app_abl} and~\ref{tab:app_abl_ext} report the complete numerical outputs of Ablations 3A--3E on Qwen2.5-7B (s42); all runs pass \texttt{g0\_checks.all\_ok == True} in \texttt{v2\_ablations\_3a\_3e\_qwen25\_7b.json}.
+
+\begin{table}[ht]
+\centering
+\caption{\textbf{Full numerical summary of Ablations 3A (\texttt{max\_block\_frac} sweep, s42) and 3C (Domain selectivity / $r{=}20$ / $P_{\mathrm{rand}}$).}}
+\label{tab:app_abl}
+\scriptsize
+\setlength{\tabcolsep}{3.6pt}
+\begin{tabular}{@{}lccl|lccc@{}}
+\toprule
+\multicolumn{4}{@{}l|}{\textbf{3A: \texttt{max\_block\_frac} Sweep (s42)}} & \multicolumn{4}{l@{}}{\textbf{3C: Domain Selectivity (Held-Out KL)}} \\
+$\rho_{\max}$ & KL-256 & SQL EX & $\|\Delta W\|_F^2$ & Variant & FineWeb KL & Wiki KL & Ratio vs.\ FW \\
+\midrule
+$0.000$ (LoRI-D) & \AblThreeAMbfZeroKl & \AblThreeAMbfZeroSql & \AblThreeAMbfZeroDwSq & $P_z$ (FineWeb) & \textbf{\AblThreeCFwOnFw} & \AblThreeCFwOnWiki & $1.00\times$ \\
+$0.125$ & \AblThreeAMbfOneTwoFiveKl & \AblThreeAMbfOneTwoFiveSql & \AblThreeAMbfOneTwoFiveDwSq & $P_z$ (Wikipedia) & \AblThreeCWikiOnFw & \textbf{\AblThreeCWikiOnWiki} & $\AblThreeCWikiVsFwRatio\times$ \\
+$0.250$ & \AblThreeAMbfTwoFiveZeroKl & \AblThreeAMbfTwoFiveZeroSql & \AblThreeAMbfTwoFiveZeroDwSq & $P_z$ (Rand Tokens) & \AblThreeCRandTokOnFw & \AblThreeCRandTokOnWiki & $\AblThreeCVsRandTokRatio\times$ \\
+$0.375$ (Default) & \AblThreeAMbfThreeSevenFiveKl & \AblThreeAMbfThreeSevenFiveSql & \AblThreeAMbfThreeSevenFiveDwSq & LoRI-D ($r{=}20$) & \AblThreeCRTwentyOnFw & \AblThreeCRTwentyOnWiki & $\AblThreeCVsRTwentyRatio\times$ \\
+$0.500$ & \AblThreeAMbfFiveZeroZeroKl & \AblThreeAMbfFiveZeroZeroSql & \AblThreeAMbfFiveZeroZeroDwSq & Haar $P_{\mathrm{rand}}$ & \AblThreeCPrandOnFw & \AblThreeCPrandOnWiki & $\AblThreeCVsPrandRatio\times$ \\
+$0.750$ & \AblThreeAMbfSevenFiveZeroKl & \AblThreeAMbfSevenFiveZeroSql & \AblThreeAMbfSevenFiveZeroDwSq & & & & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[ht]
+\centering
+\caption{\textbf{Full numerical summary of Ablations 3B ($k_x$ scaling), 3D (AdamW leakage \& pure weight decay), and 3E ($B_0 \neq 0$ post-hoc anchor switch) on Qwen2.5-7B (s42).} Bold in 3E marks best metric per column ($T_1$ PII, $\Delta$ PII, SQL EX, FW-128 KL).}
+\label{tab:app_abl_ext}
+\scriptsize
+\setlength{\tabcolsep}{2.2pt}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+\multicolumn{7}{@{}l@{}}{\textbf{3B: Anchor Sample Size $k_x$ Sweep} ($C_{64a}$ vs.\ $C_{64b}$ $d_{\sin}$: NullSpace $\AblThreeBNsDsin$ vs.\ LoRA-Null $\AblThreeBLnDsin$, $\AblThreeBStabilityRatio\times$ stabler)} \\
+Arm ($k_x$) & Calib (s) & KL-256 $\downarrow$ & Stdlib KL $\downarrow$ & SQL EX (\%) & $\|\Delta W\|_F^2$ & Notes \\
+\midrule
+NullSpace ($k_x{=}8$ / $16$) & \AblThreeBNsKxEightSec\ / \AblThreeBNsKxOneSixSec & \AblThreeBNsKxEightKl\ / \AblThreeBNsKxOneSixKl & \AblThreeBNsKxEightStd\ / \AblThreeBNsKxOneSixStd & \AblThreeBNsKxEightSql\ / \AblThreeBNsKxOneSixSql & \AblThreeBNsKxEightDwSq\ / \AblThreeBNsKxOneSixDwSq & Saturated ($k_x{=}8$) \\
+NullSpace ($k_x{=}32$ / $64$) & \AblThreeBNsKxThreeTwoSec\ / \AblThreeBNsKxSixFourSec & \AblThreeBNsKxThreeTwoKl\ / \AblThreeBNsKxSixFourKl & \AblThreeBNsKxThreeTwoStd\ / \AblThreeBNsKxSixFourStd & \AblThreeBNsKxThreeTwoSql\ / \AblThreeBNsKxSixFourSql & \AblThreeBNsKxThreeTwoDwSq\ / \AblThreeBNsKxSixFourDwSq & Default $k_x{=}64$ \\
+NullSpace ($k_x{=}128$) & \AblThreeBNsKxOneTwoEightSec & \AblThreeBNsKxOneTwoEightKl & \AblThreeBNsKxOneTwoEightStd & \AblThreeBNsKxOneTwoEightSql & \AblThreeBNsKxOneTwoEightDwSq & Flat vs.\ $k_x{=}8$ \\
+LoRA-Null ($k_x{=}8$ / $16$) & \AblThreeBLnKEightSec\ / \AblThreeBLnKOneSixSec & \AblThreeBLnKEightKl\ / \AblThreeBLnKOneSixKl & \AblThreeBLnKEightStd\ / \AblThreeBLnKOneSixStd & \AblThreeBLnKEightSql\ / \AblThreeBLnKOneSixSql & \AblThreeBLnKEightDwSq\ / \AblThreeBLnKOneSixDwSq & Rank-def. ($N{<}d_{\mathrm{in}}$) \\
+LoRA-Null ($k_x{=}32$ / $64$) & \AblThreeBLnKThreeTwoSec\ / \AblThreeBLnKSixFourSec & \AblThreeBLnKThreeTwoKl\ / \AblThreeBLnKSixFourKl & \AblThreeBLnKThreeTwoStd\ / \AblThreeBLnKSixFourStd & \AblThreeBLnKThreeTwoSql\ / \AblThreeBLnKSixFourSql & \AblThreeBLnKThreeTwoDwSq\ / \AblThreeBLnKSixFourDwSq & Stdlib hump \\
+LoRA-Null ($k_x{=}128$) & \AblThreeBLnKOneTwoEightSec & \AblThreeBLnKOneTwoEightKl & \AblThreeBLnKOneTwoEightStd & \AblThreeBLnKOneTwoEightSql & \AblThreeBLnKOneTwoEightDwSq & $C{=}128$ canonical \\
+\midrule
+\multicolumn{7}{@{}l@{}}{\textbf{3D: 4-Task AdamW Leakage ($T_1 \to T_4$) and Pure Weight Decay ($\lambda_{\mathrm{wd}}{=}0.05$, $g{=}0$)}} \\
+Variant & $T_1$ Leak & $T_4$ Leak & $T_4$ FW-128 KL & $T_4$ $\|\Delta W\|_F^2$ & WD $\Delta B^2$ vs.\ $B_0$ & $\|(B{-}B_0)Q\|_F/\|B_0\|_F$ \\
+\midrule
+Grad-only (Persist AdamW) & $\AblThreeDGradOnlyPersistTOne\%$ & $\AblThreeDGradOnlyPersistTFour\%$ & \AblThreeDPersistKl & \AblThreeDPersistDwSq & --- & --- \\
+Grad-only (Reset Opt) & $\AblThreeDGradOnlyResetTOne\%$ & $\AblThreeDGradOnlyResetTFour\%$ & \AblThreeDResetKl & \AblThreeDResetDwSq & --- & --- \\
+\textbf{Full Pullback} ($B_0$ base) & \AblThreeDFullPullbackTOne & \AblThreeDFullPullbackTFour & \AblThreeDPullbackKl & \AblThreeDPullbackDwSq & \AblThreeDWdWithBaseDbSq & \AblThreeDWithBaseWdDrift \\
+Naive $B P_z$ (no $B_0$ base) & --- & --- & --- & --- & \AblThreeDWdNoBaseDbSq & $\AblThreeDNoBaseWdDriftPct\%$ \\
+\midrule
+\multicolumn{7}{@{}l@{}}{\textbf{3E: Post-Hoc $B_0 \neq 0$ Switch} (Shared $T_1$ PII F1 $= \AblThreeETOneSharedFOne\%$, $n{=}64$; Val NLL: NS Joint $\AblThreeENsJointPiiNll$ vs.\ LN Reinit $\AblThreeELnReinitPiiNll$)} \\
+Arm & $T_1$ PII F1 (\%) & $\Delta$ PII (pp) & $T_2$ SQL EX (\%) & FW-128 KL & Switch Calib (s) & $B_0$ Pres.\ Err \\
+\midrule
+\textbf{NS Post-Hoc (Joint)} & \AblThreeENsJointFOne & $\AblThreeENsJointDropPp$ & \AblThreeENsJointSql & \AblThreeENsJointKl & \AblThreeENsJointCalibSec & \AblThreeETTwoPreserveErr \\
+NS Post-Hoc (FW-only) & \textbf{\AblThreeENsGenFOne} & \textbf{\AblThreeENsGenDropPp} & \AblThreeENsGenSql & \AblThreeENsGenKl & $0.0^\ddagger$ & \AblThreeETTwoPreserveErr \\
+Unconstrained Cont. & \AblThreeEUnconstFOne & $\AblThreeEUnconstDropPp$ & \AblThreeEUnconstSql & \AblThreeEUnconstKl & $0.0$ & --- \\
+LoRA-Null ($T_0$ Cont.) & \AblThreeELnContFOne & $\AblThreeELnContOwnDropPp^\dagger$ & \AblThreeELnContSql & \AblThreeELnContKl & $0.0$ & --- \\
+LoRA-Null (Reinit Single) & \AblThreeELnReinitFOne & $\AblThreeELnReinitDropPp$ & \textbf{\AblThreeELnReinitSql} & \textbf{\AblThreeELnReinitKl} & \AblThreeELnReinitCalibSec & wipes $B_0 A_0$ \\
+\bottomrule
+\end{tabular}
+\par\vspace{2pt}
+{\raggedright\footnotesize $^\dagger$Relative to own $T_0$-init $T_1$ PII checkpoint ($\AblThreeELnContTOneFOne\%$; $\AblThreeELnContSharedDropPp\text{ pp}$ vs.\ shared $\AblThreeETOneSharedFOne\%$). $^\ddagger$Reuses $T_0$ FineWeb $P_z$ ($\SysQwenPzSec\text{ s}$).\par}
+\end{table}
+
+\section{Compute, Energy, Carbon Footprint, and Licensing}
+\label{app:compute}
+
+All v2.0.0 GPU experiments executed on a single consumer NVIDIA RTX 5090 (32~GiB VRAM, $402.5\text{ W}$ TDP power limit; $0.0\text{ GiB}$ \texttt{VmSwap}, peak $73^\circ\text{C}$).
+Total RTX 5090 wall time across the full v2.0.0 campaign (Steps~0--1B: $\ComputeCpOneTwoHours\text{ h}$; Steps~2--3 watchdog-metered: $\ComputeCpThreeHours\text{ h}$, $\ComputeCpThreeMeasuredKwh\text{ kWh}$ directly integrated at $341.7\text{ W}$ mean) is $\ComputeVTwoGpuHours\text{ h}$ ($\ComputeTotalGpuHours\text{ h}$ cumulative RTX 5090 including $\ComputeVOneCudaHours\text{ h}$ prior v1.1.0 CUDA runs, plus $\ComputeVOneMlxHours\text{ h}$ on Apple M5 Max MLX BF16).
+This corresponds to $\ComputeVTwoKwhLow$--$\ComputeVTwoKwhHigh\text{ kWh}$ for v2.0.0 ($\ComputeVTwoCoTwoUsLow$--$\ComputeVTwoCoTwoUsHigh\text{ kg CO}_2\text{e}$ US EPA $0.40\text{ kg/kWh}$; $\ComputeVTwoCoTwoIeaLow$--$\ComputeVTwoCoTwoIeaHigh\text{ kg}$ IEA $0.48\text{ kg/kWh}$) and $\ComputeTotalKwhLow$--$\ComputeTotalKwhHigh\text{ kWh}$ hybrid ($\ComputeTotalKwhCap\text{ kWh}$ TDP-cap upper bound; $\ComputeTotalCoTwoUsLow$--$\ComputeTotalCoTwoUsCap\text{ kg}$ US EPA / $\ComputeTotalCoTwoIeaLow$--$\ComputeTotalCoTwoIeaCap\text{ kg}$ IEA) cumulatively.
+All 9 v2 (+6 v1.1.0) canonical result JSONs, SHA-256 verification manifests, figure scripts, and the macro exporter are strictly deterministic and self-checking.
+
+\paragraph{Model and Dataset Attribution.}
+Experiments on Llama~3.1 use Meta Llama~3.1-8B-Instruct (BF16 mirror \texttt{unsloth/}\allowbreak\texttt{Meta-Llama-3.1-8B-Instruct}, rev.\ \texttt{a2856192}) under the Llama~3.1 Community License Agreement: \textbf{Built with Llama}.
+Qwen2.5-7B-Instruct is used under Apache-2.0; DeepSeek-Prover-V1.5-SFT under the DeepSeek Model License; FineWeb-Edu under ODC-By-1.0 (subject to Common Crawl Terms of Use); Wikipedia under CC-BY-SA-4.0 / GFDL (HF dataset card lists CC-BY-SA-3.0); Gretel Text-to-SQL and synthetic PII under Apache-2.0; StarCoder2 under ODC-By-1.0; StrategyQA under MIT; Python stdlib prose under PSF-2.0; and GSM8K, MATH, IFEval, MBPP+, MMLU, TruthfulQA, Lean 4.36.0, and MiniF2F under their respective open research licenses. Zero raw dataset rows are redistributed; pairwise $\binom{14}{2}{=}91$ decontamination confirms $0/0/0$ exact/normalized/13-gram train--test overlap.
+
+\section{LLM Usage Disclosure and Reproducibility Checklist}
+\label{app:checklist}
+
+\paragraph{ICLR 2026 LLM Usage Disclosure.}
+Large language model coding assistants were used during software engineering (benchmark orchestration, unit-test authoring, and LaTeX formatting). Every theoretical proof, mathematical claim, empirical table, and figure was verified deterministically from audited raw JSON artifacts via \texttt{export\_paper\_numbers.py} and \texttt{verify\_results.py}; the authors take full responsibility for all scientific content.
+
+\paragraph{NeurIPS Reproducibility Checklist Summary (Q1--Q16).}
+\textbf{Q1--Q2 [Yes] (Claims \& Limitations):} Supported by multi-seed cross-architecture results; honest SFT displacement caveats and frozen-$A$ limits discussed in Sections~\ref{sec:sft_cl} and~\ref{sec:conclusion}.
+\textbf{Q3 [Yes] (Theory):} Complete assumptions and proofs of Theorem~\ref{thm:arcsin} and Propositions~\ref{prop:tail}--\ref{prop:separation} appear in Section~\ref{sec:method} and Appendix~\ref{app:proofs}.
+\textbf{Q4--Q6 [Yes] (Data, Code, Reproducibility):} All code, exact dataset/seed pins, calibration scripts, and 9 v2 (+6 v1.1.0) canonical JSON artifacts are included with automated SHA-256 and CI gates.
+\textbf{Q7--Q10 [Yes] (Experimental Details, Error Bars, Compute):} Hyperparameters, blinded pilots, $S{=}3$/$S{=}2$ means (SDs in Figure~\ref{fig:grpo} and committed JSONs), Holm-adjusted paired tests, and exact RTX 5090 energy/$\text{CO}_2\text{e}$ footprints are reported in Section~\ref{sec:eval} and Appendices~\ref{app:extended_sft}--\ref{app:compute}.
+\textbf{Q11--Q14 [Yes], Q15--Q16 [NA] (Ethics, Licensing, Releases):} All models and datasets are publicly licensed with explicit attribution (Built with Llama), zero real PII (synthetic Gretel PII only), zero human-subjects/crowdsourcing data, and zero external teacher leakage.
+
+\end{document}

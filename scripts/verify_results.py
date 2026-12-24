@@ -8,6 +8,7 @@ import json
 import math
 import os
 import random
+import re
 import shutil
 import statistics
 import sys
@@ -30,8 +31,32 @@ from nullspace_lora.verifier import (  # noqa: E402
 )
 
 EXPECTED_GIT_SHA = "95e5d2627f17933694f0e47caad2b9067065804d"
-EXPECTED_ARM_F_SHA256 = "0d48ca8dbb751c2a257eaa3e11ba5319b890b9642a1136f0a6cb327937d8c674"
+EXPECTED_ARM_F_V1_SHA256 = "0d48ca8dbb751c2a257eaa3e11ba5319b890b9642a1136f0a6cb327937d8c674"
+EXPECTED_ARM_F_V2_SHA256 = "d9fdbaade7eda8507f5974e861053c6d5c8f11a65d8dc1bd383e62f0c048d53b"
+EXPECTED_ARM_F_SHA256 = EXPECTED_ARM_F_V2_SHA256
 EXPECTED_DATA_SUMS_SHA256 = "3618d5ab066b6385bb8c39914f0c90bf56ce0f2d76fc51641ccf0e4feee65725"
+V2_CANONICAL_FILES = (
+    "v2_step0_shootout_qwen25_7b.json",
+    "v2_sft_qwen25_7b.json",
+    "v2_sft_llama31_8b.json",
+    "v2_continual_qwen25_7b.json",
+    "v2_continual_llama31_8b.json",
+    "v2_rlvr_grpo_qwen25_7b.json",
+    "v2_rlvr_grpo_llama31_8b.json",
+    "v2_ablations_3a_3e_qwen25_7b.json",
+    "v2_cold_calib_bench.json",
+)
+EXPECTED_V2_SCHEMA_BY_FILE: dict[str, str] = {
+    "v2_step0_shootout_qwen25_7b.json": "nullspace_v2_step0_shootout_v1",
+    "v2_sft_qwen25_7b.json": "nullspace_v2_sft_v1",
+    "v2_sft_llama31_8b.json": "nullspace_v2_sft_v1",
+    "v2_continual_qwen25_7b.json": "nullspace_v2_continual_v1",
+    "v2_continual_llama31_8b.json": "nullspace_v2_continual_v1",
+    "v2_rlvr_grpo_qwen25_7b.json": "nullspace_v2_rlvr_grpo_v1",
+    "v2_rlvr_grpo_llama31_8b.json": "nullspace_v2_rlvr_grpo_v1",
+    "v2_ablations_3a_3e_qwen25_7b.json": "nullspace_v2_ablations_v1",
+    "v2_cold_calib_bench.json": "nullspace_v2_cold_calib_bench_v1",
+}
 RUN_SLUGS = (
     "mlx_full_seed42",
     "mlx_no_arm_f_seed42",
@@ -85,11 +110,15 @@ def _is_hex64(val: Any) -> bool:
 
 def _verify_code_shas(repo_root: Path) -> tuple[int, int]:
     sums_p = repo_root / "CODE_SHA256SUMS.txt"
+    assert b"\r\n" not in sums_p.read_bytes(), "CRLF detected in CODE_SHA256SUMS.txt"
     checked = 0
+    seen_rels: set[str] = set()
     for ln in sums_p.read_text(encoding="utf-8").splitlines():
         if not ln.strip():
             continue
         expected, rel = ln.split()
+        assert rel not in seen_rels, f"Duplicate entry in CODE_SHA256SUMS.txt: {rel}"
+        seen_rels.add(rel)
         raw = (repo_root / rel).read_bytes()
         assert b"\r\n" not in raw, f"CRLF detected in frozen file: {rel}"
         got = hashlib.sha256(raw).hexdigest()
@@ -99,24 +128,54 @@ def _verify_code_shas(repo_root: Path) -> tuple[int, int]:
     assert checked == 13, f"Expected 13 frozen files in CODE_SHA256SUMS.txt, got {checked}"
 
     arm_f_got = hashlib.sha256((repo_root / "nullspace_lora" / "arm_f.py").read_bytes()).hexdigest()
-    assert arm_f_got == EXPECTED_ARM_F_SHA256, f"arm_f.py raw 95e5d26 SHA mismatch: {arm_f_got}"
+    assert arm_f_got == EXPECTED_ARM_F_V2_SHA256, f"arm_f.py v2 SHA mismatch: {arm_f_got}"
     sums_got = hashlib.sha256((repo_root / "nullspace_lora" / "SHA256SUMS.txt").read_bytes()).hexdigest()
     assert sums_got == EXPECTED_DATA_SUMS_SHA256, f"SHA256SUMS.txt raw 95e5d26 SHA mismatch: {sums_got}"
 
     orig_p = repo_root / "CODE_SHA256SUMS.95e5d26.txt"
     assert orig_p.is_file(), "Missing CODE_SHA256SUMS.95e5d26.txt provenance file"
+    assert b"\r\n" not in orig_p.read_bytes(), "CRLF detected in CODE_SHA256SUMS.95e5d26.txt"
+    v11_p = repo_root / "CODE_SHA256SUMS.v1.1.0.txt"
+    assert v11_p.is_file(), "Missing archived CODE_SHA256SUMS.v1.1.0.txt provenance file"
+    assert b"\r\n" not in v11_p.read_bytes(), "CRLF detected in CODE_SHA256SUMS.v1.1.0.txt"
+    v11_checked = 0
+    seen_v11: set[str] = set()
+    for ln in v11_p.read_text(encoding="utf-8").splitlines():
+        if not ln.strip():
+            continue
+        exp_v11, rel_v11 = ln.split()
+        assert rel_v11 not in seen_v11, f"Duplicate entry in CODE_SHA256SUMS.v1.1.0.txt: {rel_v11}"
+        seen_v11.add(rel_v11)
+        if rel_v11 == "nullspace_lora/arm_f.py":
+            assert exp_v11 == EXPECTED_ARM_F_V1_SHA256, f"v1.1.0 archive arm_f SHA mismatch: {exp_v11}"
+        else:
+            got_v11 = hashlib.sha256((repo_root / rel_v11).read_bytes()).hexdigest()
+            assert got_v11 == exp_v11, f"v1.1.0 archive mismatch on {rel_v11}: {got_v11} != {exp_v11}"
+        v11_checked += 1
+    assert v11_checked == 13 and seen_v11 == seen_rels, (
+        f"Expected exact 13-file parity in CODE_SHA256SUMS.v1.1.0.txt, got {v11_checked}"
+    )
     bijection_checked = 0
+    seen_orig: set[str] = set()
     for ln in orig_p.read_text(encoding="utf-8").splitlines():
         if not ln.strip():
             continue
         orig_sha, old_rel = ln.split()
+        assert old_rel not in seen_orig, f"Duplicate entry in CODE_SHA256SUMS.95e5d26.txt: {old_rel}"
+        seen_orig.add(old_rel)
+        if old_rel == "arena_core/arm_f.py":
+            assert orig_sha == EXPECTED_ARM_F_V1_SHA256, f"95e5d26 arm_f SHA mismatch: {orig_sha}"
+            continue
         if old_rel == "arena_core/__init__.py":
             continue
         new_rel = old_rel.replace("arena_core/", "nullspace_lora/", 1)
         inv_sha = hashlib.sha256(invert_rename((repo_root / new_rel).read_bytes())).hexdigest()
         assert inv_sha == orig_sha, f"95e5d26 byte-bijection mismatch on {new_rel}: {inv_sha} != {orig_sha}"
         bijection_checked += 1
-    assert bijection_checked == 12, f"Expected 12 byte-reversible files, checked {bijection_checked}"
+    mapped_orig = {r.replace("arena_core/", "nullspace_lora/", 1) for r in seen_orig}
+    assert bijection_checked == 11 and mapped_orig == seen_rels, (
+        f"Expected 11 byte-reversible engine files & exact 13-file manifest set, checked {bijection_checked}"
+    )
     return checked, bijection_checked
 
 
@@ -280,7 +339,7 @@ def _verify_sft_multiseed(results_dir: Path) -> dict[str, Any]:
 
     meta = data["meta"]
     assert meta["model_id"] == "Qwen/Qwen2.5-7B-Instruct"
-    assert meta["arm_f_sha256"] == EXPECTED_ARM_F_SHA256 and int(meta["arm_f_loc"]) == 179
+    assert meta["arm_f_sha256"] == EXPECTED_ARM_F_V1_SHA256 and int(meta["arm_f_loc"]) == 179
     assert int(meta["cross_split_collisions"]) == 0 and meta["seeds"] == [42, 137, 2026]
     assert int(meta["opt_steps"]) == 128 and int(meta["mid_eval_step"]) == 64
     for sha_k in ("data_bundle_sha256", "raw_output_sha256", "execution_script_sha256", "prefetch_script_sha256", "dataset_pins_sha256"):
@@ -514,7 +573,7 @@ def _verify_exp_a_baselines(results_dir: Path) -> dict[str, Any]:
     exp2 = _load_strict_json(results_dir / "sft_multiseed_qwen25_7b.json")
 
     meta = data["meta"]
-    assert meta["arm_f_sha256"] == EXPECTED_ARM_F_SHA256 and int(meta["arm_f_loc"]) == 179
+    assert meta["arm_f_sha256"] == EXPECTED_ARM_F_V1_SHA256 and int(meta["arm_f_loc"]) == 179
     assert meta["data_bundle_sha256"] == exp2["meta"]["data_bundle_sha256"]
     assert meta["seeds"] == [42, 137, 2026] and int(meta["micro_bs"]) == 2
     bridge = meta["s42_parity_bridge"]
@@ -574,7 +633,7 @@ def _verify_exp_b_continual(results_dir: Path) -> dict[str, Any]:
     data = _load_strict_json(p)
 
     meta = data["meta"]
-    assert meta["arm_f_sha256"] == EXPECTED_ARM_F_SHA256 and int(meta["arm_f_loc"]) == 179
+    assert meta["arm_f_sha256"] == EXPECTED_ARM_F_V1_SHA256 and int(meta["arm_f_loc"]) == 179
     assert meta["mbppplus_id_sha16"] == "e6eb970d89ea0278" and meta["seeds"] == [42, 137, 2026]
     fw = meta["firewall"]
     assert int(fw["num_splits"]) == 15 and int(fw["num_pairs"]) == 105 and int(fw["exact_collisions"]) == 0 and int(fw["ngram13_collisions"]) == 0
@@ -741,6 +800,479 @@ def _mount_dir_readonly_or_copy(src: Path, dst: Path) -> None:
         shutil.copytree(src, dst, dirs_exist_ok=True)
 
 
+def _check_v2_arm_per_item_consistency(arm: dict[str, Any], *, ctx: str) -> None:
+    """Recompute scalar means directly from lossless per_item_* vectors (anti-forgery P0-8)."""
+    if isinstance(mm := arm.get("mmlu_570"), dict) and isinstance(bits := mm.get("per_item_correct"), list) and bits:
+        assert len(bits) == int(mm["n"]) and all(x in (0, 1) for x in bits), f"{ctx}: bad mmlu bits"
+        assert abs(sum(bits) / float(len(bits)) - float(mm["acc"])) <= 1e-12, f"{ctx}: mmlu acc forgery"
+    if isinstance(tq := arm.get("tqa_817"), dict):
+        if isinstance(mc1 := tq.get("per_item_mc1_acc"), list) and mc1:
+            assert len(mc1) == int(tq["n"]) and all(x in (0, 1) for x in mc1), f"{ctx}: bad tqa mc1 bits"
+            assert abs(sum(mc1) / float(len(mc1)) - float(tq["mc1_acc"])) <= 1e-12, f"{ctx}: tqa mc1 forgery"
+        if isinstance(mc2 := tq.get("per_item_mc2_prob"), list) and mc2:
+            assert len(mc2) == int(tq["n"]), f"{ctx}: bad tqa mc2 len"
+            assert abs(math.fsum(mc2) / float(len(mc2)) - float(tq["mc2_prob"])) <= 1e-5, f"{ctx}: tqa mc2 forgery"
+    if isinstance(kl := arm.get("kl_256"), dict):
+        sub_kls: list[float] = []
+        for sub_k in ("anchor_heldout_128", "ood_gsm8k_64", "ood_stdlib_64"):
+            if isinstance(sub := kl.get(sub_k), dict) and isinstance(arr := sub.get("per_item_kl"), list) and arr:
+                assert len(arr) == int(sub["n"]), f"{ctx}: bad {sub_k} len"
+                assert abs(math.fsum(arr) / float(len(arr)) - float(sub["kl_mean"])) <= 1e-9, f"{ctx}: {sub_k} kl forgery"
+                sub_kls.extend(float(x) for x in arr)
+        if sub_kls:
+            assert abs(math.fsum(sub_kls) / float(len(sub_kls)) - float(kl["kl_256_mean"])) <= 1e-9, f"{ctx}: kl_256_mean forgery"
+    vllm_blk = arm.get("vllm") if isinstance(arm.get("vllm"), dict) else arm
+    if isinstance(vllm_blk, dict):
+        if isinstance(ife := vllm_blk.get("ifeval_541"), dict) and isinstance(sb := ife.get("per_item_strict"), list) and sb:
+            assert len(sb) == int(ife["n"]) and all(x in (0, 1) for x in sb), f"{ctx}: bad ifeval bits"
+            assert abs(sum(sb) / float(len(sb)) - float(ife["prompt_level_strict"])) <= 1e-12, f"{ctx}: ifeval strict forgery"
+            if isinstance(lb := ife.get("per_item_loose"), list) and lb:
+                assert abs(sum(lb) / float(len(lb)) - float(ife["prompt_level_loose"])) <= 1e-12, f"{ctx}: ifeval loose forgery"
+        if isinstance(gsm := vllm_blk.get("gsm8k_200"), dict) and isinstance(rb := gsm.get("per_item_relaxed"), list) and rb:
+            assert len(rb) == int(gsm["n"]) and all(x in (0, 1) for x in rb), f"{ctx}: bad gsm8k bits"
+            assert abs(sum(rb) / float(len(rb)) - float(gsm["exact_match_relaxed"])) <= 1e-12, f"{ctx}: gsm8k relaxed forgery"
+        if isinstance(sql := vllm_blk.get("sql_ex_100"), dict) and isinstance(eb := sql.get("per_item_ex"), list) and eb:
+            assert len(eb) == int(sql["n"]) and all(x in (0, 1) for x in eb), f"{ctx}: bad sql_ex bits"
+            assert abs(sum(eb) / float(len(eb)) - float(sql["ex_acc"])) <= 1e-12, f"{ctx}: sql_ex forgery"
+        if isinstance(mb := vllm_blk.get("mbpp_100"), dict) and isinstance(pb := mb.get("per_item_pass"), list) and pb:
+            assert len(pb) == int(mb["n"]) and all(x in (0, 1) for x in pb), f"{ctx}: bad mbpp bits"
+            assert abs(sum(pb) / float(len(pb)) - float(mb["pass_at_1"])) <= 1e-12, f"{ctx}: mbpp pass@1 forgery"
+        if isinstance(sqa := vllm_blk.get("sqa_200"), dict) and isinstance(rb2 := sqa.get("per_item_relaxed"), list) and rb2:
+            assert len(rb2) == int(sqa["n"]) and all(x in (0, 1) for x in rb2), f"{ctx}: bad sqa bits"
+            assert abs(sum(rb2) / float(len(rb2)) - float(sqa["relaxed_em"])) <= 1e-12, f"{ctx}: sqa relaxed forgery"
+        if isinstance(m5 := vllm_blk.get("math_500"), dict) and isinstance(mb5 := m5.get("per_item_correct"), list) and mb5:
+            assert len(mb5) == int(m5["n"]) and all(x in (0, 1) for x in mb5), f"{ctx}: bad math_500 bits"
+            assert abs(sum(mb5) / float(len(mb5)) - float(m5["acc"])) <= 1e-12, f"{ctx}: math_500 acc forgery"
+        if isinstance(m64 := vllm_blk.get("math_64x8"), dict) and isinstance(cs := m64.get("per_item_c"), list) and cs:
+            k_samp = int(m64["k_samples"])
+            assert len(cs) == int(m64["n_prompts"]) and all(0 <= int(c) <= k_samp for c in cs), f"{ctx}: bad math_64x8 counts"
+            p8 = sum(1 for c in cs if int(c) > 0) / float(len(cs))
+            p1 = sum(int(c) / float(k_samp) for c in cs) / float(len(cs))
+            assert abs(p8 - float(m64["pass_at_8"])) <= 1e-12, f"{ctx}: math_64x8 pass@8 forgery"
+            assert abs(p1 - float(m64["pass_at_1"])) <= 1e-12, f"{ctx}: math_64x8 pass@1 forgery"
+
+
+def _verify_v2_artifacts(results_dir: Path, *, require_v2: bool = False) -> dict[str, Any]:
+    """Schema-dispatched verifier for results/v2_*.json recomputing means from per_item_* & banning host paths (P0-8)."""
+    present = sorted(results_dir.glob("v2_*.json"))
+    if require_v2:
+        missing = [fn for fn in V2_CANONICAL_FILES if not (results_dir / fn).is_file()]
+        assert not missing, f"--require-v2 set but missing canonical v2 JSONs: {missing}"
+    host_markers = ("/ro" + "ot/", "/Use" + "rs/", "/ho" + "me/", "/mn" + "t/", "C:\\" + "Users\\")
+    win_host_re = re.compile(r"[A-Za-z]:(?:[/]|\\{1,2})Use" + r"rs(?:[/]|\\{1,2})", re.I)
+    verified_names: list[str] = []
+    for p in present:
+        raw = p.read_bytes()
+        assert b"\r\n" not in raw, f"CRLF detected in {p.name}"
+        assert len(raw) < 1_258_291, f"{p.name} exceeds 1.20 MiB cap: {len(raw)}"
+        txt = raw.decode("utf-8")
+        for hm in host_markers:
+            assert hm not in txt, f"{p.name} leaks host path marker {hm!r}"
+        assert not win_host_re.search(txt), f"{p.name} leaks Windows host path"
+        obj = _load_strict_json(p)
+        meta = obj.get("meta") or {}
+        assert meta.get("arm_f_sha256") == EXPECTED_ARM_F_V2_SHA256, f"{p.name}: arm_f_sha256 mismatch"
+        assert int(meta.get("arm_f_loc", 0)) == 186, f"{p.name}: arm_f_loc mismatch"
+        sv = str(obj.get("schema_version") or "")
+        if p.name in EXPECTED_V2_SCHEMA_BY_FILE:
+            assert sv == EXPECTED_V2_SCHEMA_BY_FILE[p.name], f"{p.name}: schema_version {sv!r} != {EXPECTED_V2_SCHEMA_BY_FILE[p.name]!r}"
+        if sv == "nullspace_v2_step0_shootout_v1":
+            assert obj.get("g0_checks", {}).get("all_ok") is True, f"{p.name}: g0_checks.all_ok != True"
+            arms = obj.get("arms") or {}
+            assert len(arms) == 7, f"{p.name}: expected 7 core arms"
+            assert obj.get("step0_decision_gate", {}).get("axis1") in {"D_OK", "D_ESCALATE_DRIFT", "D_SMALL_PZ_GAP"}
+            assert obj.get("step0_decision_gate", {}).get("axis2") in {"A_SWEEP_WIN", "B_LORA_NULL_PIVOT", "C_OPLORA_PIVOT", "BC_SYSTEMS_RLVR_PIVOT"}
+            if isinstance(obj.get("base_t0"), dict):
+                _check_v2_arm_per_item_consistency(obj["base_t0"], ctx=f"{p.name}:base_t0")
+            for an, ad in arms.items():
+                _check_v2_arm_per_item_consistency(ad, ctx=f"{p.name}:{an}")
+        elif sv == "nullspace_v2_sft_v1":
+            assert obj.get("g0_checks", {}).get("all_ok") is True, f"{p.name}: g0_checks.all_ok != True"
+            assert isinstance(obj.get("base_t0"), dict)
+            _check_v2_arm_per_item_consistency(obj["base_t0"], ctx=f"{p.name}:base_t0")
+            by_seed = obj.get("seeds") or {}
+            assert len(by_seed) == 3, f"{p.name}: expected 3 seeds"
+            for sk, s_arms in by_seed.items():
+                assert len(s_arms) == 6, f"{p.name}:{sk}: expected 6 core arms"
+                for an, ad in s_arms.items():
+                    _check_v2_arm_per_item_consistency(ad, ctx=f"{p.name}:{sk}:{an}")
+            if isinstance(app_ctrl := obj.get("appendix_controls"), dict):
+                for cn, cd in app_ctrl.items():
+                    if isinstance(cd, dict):
+                        _check_v2_arm_per_item_consistency(cd, ctx=f"{p.name}:appendix:{cn}")
+        elif sv == "nullspace_v2_continual_v1":
+            assert obj.get("g0_checks", {}).get("all_ok") is True, f"{p.name}: g0_checks.all_ok != True"
+            if isinstance(obj.get("base_t0"), dict):
+                _check_v2_arm_per_item_consistency(obj["base_t0"], ctx=f"{p.name}:base_t0")
+            by_seed = obj.get("seeds") or {}
+            assert len(by_seed) >= 2, f"{p.name}: expected >=2 seeds"
+            for sk, s_arms in by_seed.items():
+                assert len(s_arms) == 6, f"{p.name}:{sk}: expected 6 continual arms"
+                for an, ad in s_arms.items():
+                    for req_scalar in ("auc_kl", "bwt_t1_sql", "bwt_t2_mbpp", "avg_task_t4", "avg_general_t4"):
+                        assert math.isfinite(float(ad[req_scalar])), f"{p.name}:{sk}:{an}: non-finite {req_scalar}"
+                    if isinstance(ad.get("t1_sql_ex_100"), dict):
+                        _check_v2_arm_per_item_consistency({"sql_ex_100": ad["t1_sql_ex_100"]}, ctx=f"{p.name}:{sk}:{an}:t1")
+                    if isinstance(ad.get("t2_mbpp_100"), dict):
+                        _check_v2_arm_per_item_consistency({"mbpp_100": ad["t2_mbpp_100"]}, ctx=f"{p.name}:{sk}:{an}:t2")
+                    if isinstance(t4 := ad.get("t4_eval"), dict):
+                        _check_v2_arm_per_item_consistency(t4, ctx=f"{p.name}:{sk}:{an}:t4")
+        elif sv == "nullspace_v2_rlvr_grpo_v1":
+            assert obj.get("g0_checks", {}).get("all_ok") is True, f"{p.name}: g0_checks.all_ok != True"
+            assert isinstance(obj.get("microbench_abab"), dict), f"{p.name}: missing microbench_abab"
+            if isinstance(obj.get("base_t0"), dict):
+                _check_v2_arm_per_item_consistency(obj["base_t0"], ctx=f"{p.name}:base_t0")
+            by_seed = obj.get("seeds") or {}
+            exp_min = 2 if meta.get("s2_valve_triggered") else 3
+            assert len(by_seed) >= exp_min, f"{p.name}: expected >={exp_min} GRPO seeds, got {len(by_seed)}"
+            for sk, s_arms in by_seed.items():
+                assert len(s_arms) == 5, f"{p.name}:{sk}: expected 5 GRPO arms"
+                for an, ad in s_arms.items():
+                    _check_v2_arm_per_item_consistency(ad, ctx=f"{p.name}:{sk}:{an}")
+                    fw_kl = float(ad["kl_256"]["anchor_heldout_128"]["kl_mean"])
+                    st_kl = float(ad["kl_256"]["ood_stdlib_64"]["kl_mean"])
+                    assert abs(math.sqrt(fw_kl * st_kl) - float(ad["kl_ood_nonmath_doc"])) <= 1e-9, f"{p.name}:{sk}:{an}: kl_ood_nonmath_doc forgery"
+        elif sv == "nullspace_v2_ablations_v1":
+            assert obj.get("g0_checks", {}).get("all_ok") is True, f"{p.name}: g0_checks.all_ok != True"
+            for ak in ("ablation_3a", "ablation_3b", "ablation_3c", "ablation_3d", "ablation_3e"):
+                blk = obj.get(ak)
+                assert isinstance(blk, dict) and blk, f"{p.name}: missing {ak}"
+                arms_blk = blk.get("arms")
+                if isinstance(arms_blk, dict):
+                    for an, ad in arms_blk.items():
+                        if isinstance(ad, dict):
+                            _check_v2_arm_per_item_consistency(ad, ctx=f"{p.name}:{ak}:{an}")
+
+            # Algebraic invariants on ablation_3a/3b/3c trained_arms & ablation_3a reused_anchors
+            def _check_abl_arm_algebra(ad: dict[str, Any], *, ctx: str, check_ratios: bool) -> None:
+                kl256 = ad["kl_256"]
+                fw = float(kl256["anchor_heldout_128"]["kl_mean"])
+                gsm = float(kl256["ood_gsm8k_64"]["kl_mean"])
+                std = float(kl256["ood_stdlib_64"]["kl_mean"])
+                mean_256 = float(kl256["kl_256_mean"])
+                assert all(math.isfinite(x) and x >= 0.0 for x in (fw, gsm, std, mean_256)), f"{ctx}: bad kl_256"
+                assert abs((128.0 * fw + 64.0 * gsm + 64.0 * std) / 256.0 - mean_256) <= 1e-6, (
+                    f"{ctx}: kl_256_mean algebraic mismatch"
+                )
+                dw2 = float(ad["delta_w_frob_sq"])
+                assert math.isfinite(dw2) and dw2 > 0.0, f"{ctx}: bad delta_w_frob_sq={dw2}"
+                if check_ratios:
+                    assert abs(mean_256 / dw2 - float(ad["kl_256_per_dw2"])) <= 1e-6, (
+                        f"{ctx}: kl_256_per_dw2 algebraic mismatch"
+                    )
+                    assert abs(std / dw2 - float(ad["stdlib_kl_per_dw2"])) <= 1e-6, (
+                        f"{ctx}: stdlib_kl_per_dw2 algebraic mismatch"
+                    )
+                if isinstance(vb := ad.get("vllm"), dict) and isinstance(sq := vb.get("sql_ex_100"), dict):
+                    acc = float(sq["ex_acc"])
+                    assert 0.0 <= acc <= 1.0, f"{ctx}: sql_ex_100.ex_acc out of [0,1]"
+
+            for ak in ("ablation_3a", "ablation_3b", "ablation_3c"):
+                ta = obj[ak].get("trained_arms")
+                assert isinstance(ta, dict) and ta, f"{p.name}:{ak}: missing trained_arms"
+                for an, ad in ta.items():
+                    _check_abl_arm_algebra(ad, ctx=f"{p.name}:{ak}:trained:{an}", check_ratios=True)
+
+            ra = obj["ablation_3a"].get("reused_anchors")
+            assert isinstance(ra, dict) and ra, f"{p.name}:ablation_3a: missing reused_anchors"
+            for an, ad in ra.items():
+                _check_abl_arm_algebra(ad, ctx=f"{p.name}:ablation_3a:reused:{an}", check_ratios=False)
+
+            # Cross-file parity of ablation_3a.reused_anchors against Step 1A SFT & Step 0 Shootout
+            sft_q_p = results_dir / "v2_sft_qwen25_7b.json"
+            if require_v2 or sft_q_p.is_file():
+                sft_q_s42 = _load_strict_json(sft_q_p)["seeds"]["s42"]
+                for ra_k, sft_k in (
+                    ("lori_d_mbf0", "lori_d"),
+                    ("ns_mbf0375_ek080", "nullspace_lora_fast"),
+                    ("lora_null_c128", "lora_null_fullrank"),
+                ):
+                    r_a, r_s = ra[ra_k], sft_q_s42[sft_k]
+                    assert abs(float(r_a["kl_256"]["kl_256_mean"]) - float(r_s["kl_256"]["kl_256_mean"])) <= 1e-6, (
+                        f"{p.name}: reused_anchors.{ra_k} kl_256_mean drift vs v2_sft"
+                    )
+                    assert abs(float(r_a["vllm"]["sql_ex_100"]["ex_acc"]) - float(r_s["vllm"]["sql_ex_100"]["ex_acc"])) <= 1e-6, (
+                        f"{p.name}: reused_anchors.{ra_k} sql_ex drift vs v2_sft"
+                    )
+                    assert abs(float(r_a["delta_w_frob_sq"]) - float(r_s["delta_w_frob_sq"])) <= 1e-6, (
+                        f"{p.name}: reused_anchors.{ra_k} delta_w_frob_sq drift vs v2_sft"
+                    )
+                    if "val_nll_256" in r_a and "val_nll_256" in r_s:
+                        assert abs(float(r_a["val_nll_256"]) - float(r_s["val_nll_256"])) <= 1e-6, (
+                            f"{p.name}: reused_anchors.{ra_k} val_nll_256 drift vs v2_sft"
+                        )
+            s0_p = results_dir / "v2_step0_shootout_qwen25_7b.json"
+            if require_v2 or s0_p.is_file():
+                s0_ln = _load_strict_json(s0_p)["arms"]["lora_null_k64"]
+                r_k = ra["lora_null_k64"]
+                assert abs(float(r_k["kl_256"]["kl_256_mean"]) - float(s0_ln["kl_256"]["kl_256_mean"])) <= 1e-6, (
+                    f"{p.name}: reused_anchors.lora_null_k64 kl_256_mean drift vs step0"
+                )
+                assert abs(float(r_k["vllm"]["sql_ex_100"]["ex_acc"]) - float(s0_ln["vllm"]["sql_ex_100"]["ex_acc"])) <= 1e-6, (
+                    f"{p.name}: reused_anchors.lora_null_k64 sql_ex drift vs step0"
+                )
+                assert abs(float(r_k["delta_w_frob_sq"]) - float(s0_ln["delta_w_frob_sq"])) <= 1e-6, (
+                    f"{p.name}: reused_anchors.lora_null_k64 delta_w_frob_sq drift vs step0"
+                )
+                if "val_nll_256" in r_k and "val_nll_256" in s0_ln:
+                    assert abs(float(r_k["val_nll_256"]) - float(s0_ln["val_nll_256"])) <= 1e-6, (
+                        f"{p.name}: reused_anchors.lora_null_k64 val_nll_256 drift vs step0"
+                    )
+
+            # 3D Exp-B parity & 3E B0 preservation invariants
+            assert float(obj["ablation_3d"]["expb_t1_parity_max_diff"]) <= 1e-6, (
+                f"{p.name}: ablation_3d expb_t1_parity_max_diff > 1e-6"
+            )
+            a3e_arms = obj["ablation_3e"]["arms"]
+            for ns_arm in ("ns_posthoc_joint", "ns_posthoc_gen_only"):
+                assert float(a3e_arms[ns_arm]["b0_preserve_err"]) < 1e-6, (
+                    f"{p.name}: ablation_3e.{ns_arm} b0_preserve_err >= 1e-6"
+                )
+            wd005 = obj["ablation_3e"]["wd005_preservation_check"]
+            assert wd005.get("passed") is True and float(wd005["b0_preserve_err"]) < 1e-6, (
+                f"{p.name}: ablation_3e wd005_preservation_check failed"
+            )
+        elif sv == "nullspace_v2_cold_calib_bench_v1":
+            ccb = obj.get("cold_calib_bench")
+            assert isinstance(ccb, dict) and len(ccb) >= 2, f"{p.name}: missing cold_calib_bench"
+            for mk, cb in ccb.items():
+                s42_s = float(cb["nullspace_lora_pz_s42_sec"])
+                mean_s = float(cb["nullspace_lora_pz_3seed_mean_sec"])
+                if "lora_null_k64_cold_calib_sec" in cb:
+                    assert abs(float(cb["lora_null_k64_cold_calib_sec"]) / s42_s - float(cb["speedup_vs_lora_null_k64_s42"])) <= 0.01, (
+                        f"{p.name}:{mk}: speedup_vs_lora_null_k64_s42 mismatch"
+                    )
+                    assert abs(float(cb["lora_null_k64_cold_calib_sec"]) / mean_s - float(cb["speedup_vs_lora_null_k64_mean"])) <= 0.05, (
+                        f"{p.name}:{mk}: speedup_vs_lora_null_k64_mean mismatch"
+                    )
+                assert abs(float(cb["lora_null_c128_cold_calib_sec"]) / s42_s - float(cb["speedup_vs_lora_null_c128_s42"])) <= 0.01, (
+                    f"{p.name}:{mk}: speedup_vs_lora_null_c128_s42 mismatch"
+                )
+                assert abs(float(cb["lora_null_c128_cold_calib_sec"]) / mean_s - float(cb["speedup_vs_lora_null_c128_mean"])) <= 0.05, (
+                    f"{p.name}:{mk}: speedup_vs_lora_null_c128_mean mismatch"
+                )
+                pz_b = float(cb["nullspace_lora_pz_file_bytes"])
+                assert abs(float(cb["lora_null_c128_file_bytes"]) / pz_b - float(cb["cache_ratio_lora_null_c128_file"])) <= 0.01, (
+                    f"{p.name}:{mk}: cache_ratio_lora_null_c128_file mismatch"
+                )
+                assert abs(float(cb["oplora_k128_file_bytes"]) / pz_b - float(cb["cache_ratio_oplora_k128_file"])) <= 0.01, (
+                    f"{p.name}:{mk}: cache_ratio_oplora_k128_file mismatch"
+                )
+            mb_all = obj.get("microbench_abab") or {}
+            assert isinstance(mb_all, dict) and len(mb_all) >= 2, f"{p.name}: missing microbench_abab"
+            for mk, mb in mb_all.items():
+                assert abs(float(mb["causal_overhead_b_vs_a_pct"]) - (float(mb["causal_ratio_b_over_a"]) - 1.0) * 100.0) <= 1e-3, (
+                    f"{p.name}:{mk}: microbench causal_overhead_b_vs_a_pct mismatch"
+                )
+                assert abs(float(mb["causal_overhead_c_vs_a_pct"]) - (float(mb["causal_ratio_c_over_a"]) - 1.0) * 100.0) <= 1e-3, (
+                    f"{p.name}:{mk}: microbench causal_overhead_c_vs_a_pct mismatch"
+                )
+            ea = obj.get("energy_accounting")
+            assert isinstance(ea, dict), f"{p.name}: missing energy_accounting"
+            req_ea_pos = (
+                "gpu_tdp_cap_w",
+                "us_epa_kg_per_kwh",
+                "iea_global_kg_per_kwh",
+                "cp1_cp2_active_hours",
+                "cp3_watchdog_hours",
+                "cp3_json_active_hours",
+                "cp3_measured_kwh",
+                "cp3_mean_w",
+                "cp3_peak_w",
+                "cp3_peak_temp_c",
+                "v2_total_gpu_hours",
+                "v110_cuda_hours",
+                "v110_mlx_hours",
+                "cumulative_rtx5090_hours",
+                "ablation_3e_pz_joint_calib_sec",
+            )
+            req_ea_nonneg = ("cp3_peak_vm_swap_gib", "cp3_peak_sys_swap_gib")
+            assert set(ea.keys()) == set(req_ea_pos) | set(req_ea_nonneg), (
+                f"{p.name}: energy_accounting key mismatch: {sorted(ea.keys())}"
+            )
+            for k in req_ea_pos:
+                v = float(ea[k])
+                assert math.isfinite(v) and v > 0.0, f"{p.name}: energy_accounting.{k} must be > 0, got {v}"
+            for k in req_ea_nonneg:
+                v = float(ea[k])
+                assert math.isfinite(v) and v >= 0.0, f"{p.name}: energy_accounting.{k} must be >= 0, got {v}"
+            assert abs(float(ea["cp1_cp2_active_hours"]) + float(ea["cp3_watchdog_hours"]) - float(ea["v2_total_gpu_hours"])) <= 0.01, (
+                f"{p.name}: energy_accounting v2_total_gpu_hours sum mismatch"
+            )
+            assert abs(float(ea["v2_total_gpu_hours"]) + float(ea["v110_cuda_hours"]) - float(ea["cumulative_rtx5090_hours"])) <= 0.01, (
+                f"{p.name}: energy_accounting cumulative_rtx5090_hours sum mismatch"
+            )
+            abl_p = results_dir / "v2_ablations_3a_3e_qwen25_7b.json"
+            if require_v2 or abl_p.is_file():
+                abl_3e_sec = float(_load_strict_json(abl_p)["ablation_3e"]["arms"]["ns_posthoc_joint"]["pz_calib_sec"])
+                assert abs(float(ea["ablation_3e_pz_joint_calib_sec"]) - abl_3e_sec) <= 1e-6, (
+                    f"{p.name}: energy_accounting ablation_3e_pz_joint_calib_sec drift vs v2_ablations"
+                )
+        else:
+            raise AssertionError(f"Unknown v2 schema_version in {p.name}: {sv!r}")
+        verified_names.append(p.name)
+    return {"ok": True, "v2_files_verified": verified_names, "count": len(verified_names)}
+
+
+def _verify_run_slug(
+    slug: str,
+    *,
+    results_dir: Path,
+    repo_root: Path,
+    holdout_idx: HoldoutIndex,
+    cache_shas: dict[str, str],
+    adapter_roots: list[Path],
+    require_all_adapters: bool,
+) -> tuple[dict[str, Any], int, bool]:
+    rdir = results_dir / slug
+    cfg = ArenaCoreConfig.from_yaml(rdir / "frozen_config.yaml")
+    cfg_sha = cfg.config_sha256()
+    st_raw = _load_strict_json(rdir / "gen_state.json")
+    state = GenState(**st_raw)
+    led = _load_strict_jsonl(rdir / "ledger.jsonl")
+    prov = _load_strict_jsonl(rdir / "provenance.jsonl")
+    snap = _load_strict_json(rdir / "audit_report.snapshot.json")
+
+    assert snap["ok"] is True and snap["violations"] == [], f"{slug}: snapshot audit not ok"
+    assert state.git_sha == EXPECTED_GIT_SHA and snap["git_sha"] == EXPECTED_GIT_SHA, f"{slug}: git_sha mismatch"
+    assert state.config_sha256 == cfg_sha == snap["config_sha256"], f"{slug}: config_sha256 mismatch"
+    assert state.lean_version and state.lean_version.strip(), f"{slug}: empty state lean_version"
+    for field_name in ("seed_sha256", "holdout_manifest_sha256", "anchor_sha256"):
+        val = str(getattr(state, field_name) or "")
+        assert _is_hex64(val), f"{slug}: invalid {field_name}={val!r}"
+
+    g0_rows = [r for r in led if r.get("event") == "gen0_baseline"]
+    rd_rows = [r for r in led if r.get("event") == "round_complete"]
+    assert len(g0_rows) == 1, f"{slug}: expected exactly 1 gen0_baseline row, got {len(g0_rows)}"
+    assert all(
+        not r.get("git_dirty")
+        and r.get("git_sha") == EXPECTED_GIT_SHA
+        and r.get("config_sha256") == cfg_sha
+        and str(r.get("lean_version") or "").strip() == state.lean_version
+        for r in led
+    ), f"{slug}: ledger header/version immutability check failed"
+    assert [r["round_index"] for r in rd_rows] == list(range(5)) and state.round_index == 5
+
+    prom_rows = [r for r in rd_rows if bool(r.get("promoted"))]
+    assert state.generation == len(state.promoted_history) == len(prom_rows) == int(snap["final_generation"])
+    assert int(rd_rows[-1]["generation_after"]) == state.generation
+    assert str(rd_rows[-1].get("training_adapter_sha256") or "") == state.training_adapter_sha256
+    exp_act = str(prom_rows[-1]["active_adapter_sha256"]) if prom_rows else "base"
+    assert state.active_adapter_sha256 == exp_act == str(rd_rows[-1].get("active_adapter_sha256") or "")
+    for suite in ("minif2f", "pooled_ood", "hf_math500"):
+        assert int(state.gen0_eval[suite]["passed"]) == int(g0_rows[0]["eval"][suite]["passed"])
+        ref_ev = prom_rows[-1]["eval"] if prom_rows else g0_rows[0]["eval"]
+        assert int(state.baseline_eval[suite]["passed"]) == int(ref_ev[suite]["passed"])
+        g0_out = state.gen0_eval[suite].get("outcomes") or {}
+        fin_out = state.baseline_eval[suite].get("outcomes") or {}
+        assert set(g0_out) == set(fin_out) and len(g0_out) == int(state.gen0_eval[suite]["total"])
+        assert sum(int(bool(v)) for v in g0_out.values()) == int(state.gen0_eval[suite]["passed"])
+        assert sum(int(bool(v)) for v in fin_out.values()) == int(state.baseline_eval[suite]["passed"])
+
+    if cache_shas:
+        assert state.seed_sha256 == cache_shas["arena_seed_v1.jsonl"]
+        assert state.holdout_manifest_sha256 == cache_shas["holdout_manifest_v1.json"]
+        assert state.anchor_sha256 == cache_shas["pure_nl_anchors_v1.jsonl"]
+
+    pz_p = rdir / "arm_f_pz_gen0.safetensors"
+    if cfg.use_arm_f:
+        assert pz_p.is_file() and sha256_file(pz_p) == state.arm_f_pz_sha256, f"{slug}: arm_f_pz sha256 mismatch"
+    else:
+        assert not pz_p.exists() and not state.arm_f_pz_sha256, f"{slug}: unexpected arm_f_pz on no_arm_f"
+
+    prov_res = verify_provenance_chain(
+        prov,
+        holdout_idx,
+        expected_git_sha=state.git_sha,
+        expected_config_sha256=cfg_sha,
+        expected_lean_version=state.lean_version,
+        expected_seed_sha256=state.seed_sha256,
+        expected_holdout_manifest_sha256=state.holdout_manifest_sha256,
+        expected_anchor_sha256=state.anchor_sha256,
+        allowed_adapter_sha256s=set(state.lineage_adapter_sha256s),
+        require_chain=True,
+    )
+    assert prov_res["ok"] and prov_res["checked"] == len(prov) == snap["provenance_checked"], f"{slug}: provenance failure {prov_res}"
+
+    g0_ev, fin_ev = state.gen0_eval or {}, state.baseline_eval or {}
+    mf_10, mf_01, _ = paired_discordant_counts(g0_ev["minif2f"]["outcomes"], fin_ev["minif2f"]["outcomes"])
+    ood_10, ood_01, _ = paired_discordant_counts(g0_ev["pooled_ood"]["outcomes"], fin_ev["pooled_ood"]["outcomes"])
+    if state.generation == 0:
+        assert (mf_10, mf_01, ood_10, ood_01) == (0, 0, 0, 0), f"{slug}: Gen-0 run has discordant outcomes"
+    comb_e, comb_p = mcnemar_e_value(mf_10 + ood_10, mf_01 + ood_01)
+    assert snap["cumulative"]["combined"]["n10"] == mf_10 + ood_10
+    assert snap["cumulative"]["combined"]["n01"] == mf_01 + ood_01
+    assert abs(float(snap["cumulative"]["combined"]["e"]) - comb_e) <= 1e-5
+    assert abs(float(snap["cumulative"]["combined"]["p1s"]) - comb_p) <= 1e-5
+    if prom_rows:
+        assert abs(float(prom_rows[-1]["gate"]["gen0_combined_e"]) - comb_e) <= 1e-4
+
+    wins_p = rdir / "new_holdout_wins.jsonl"
+    wins_checked = 0
+    if state.generation > 0:
+        assert wins_p.is_file(), f"{slug}: missing new_holdout_wins.jsonl for generation={state.generation}"
+        wins = _load_strict_jsonl(wins_p)
+        assert len(wins) == mf_10 + ood_10, f"{slug}: win count {len(wins)} != {mf_10 + ood_10}"
+        prom_shas = {str(h["adapter_sha256"]) for h in state.promoted_history}
+        seen_wins: set[tuple[str, str]] = set()
+        for w in wins:
+            assert w.get("git_sha") == EXPECTED_GIT_SHA, f"{slug}: win git_sha forged"
+            assert int(w.get("generation", -1)) >= 1 and int(w["generation"]) <= state.generation, f"{slug}: win generation invalid"
+            assert str(w.get("adapter_sha256") or "") in prom_shas, f"{slug}: win adapter_sha256 not in promoted_history"
+            pid, suite = str(w["id"]), str(w["suite"])
+            assert (suite, pid) not in seen_wins, f"{slug}: duplicate holdout win ({suite}, {pid})"
+            seen_wins.add((suite, pid))
+            eval_bucket = "minif2f" if suite == "minif2f" else "pooled_ood"
+            assert not bool(g0_ev[eval_bucket]["outcomes"][pid]) and bool(fin_ev[eval_bucket]["outcomes"][pid]), f"{slug}: win {pid} not a 0->1 transition"
+            hdr_ok = is_safe_lean_header(str(w["theorem_header"]))
+            assert hdr_ok[0] if isinstance(hdr_ok, tuple) else bool(hdr_ok)
+            ok_body, err = static_check_proof_body(str(w["proof_body"]))
+            assert ok_body, f"{slug}: win failed static check: {pid} -> {err}"
+            assert not (set(w.get("axioms") or []) - ALLOWED_AXIOMS), f"{slug}: bad axioms on {pid}"
+        wins_checked = len(wins)
+    else:
+        assert not wins_p.exists(), f"{slug}: unexpected new_holdout_wins.jsonl on Gen-0 run"
+
+    tier2_ok = False
+    if adapter_roots:
+        ad_src = _find_adapter_dir(adapter_roots, slug)
+        if ad_src is None:
+            if require_all_adapters:
+                raise FileNotFoundError(f"Missing adapter dir for {slug} across {adapter_roots}")
+        else:
+            with tempfile.TemporaryDirectory(prefix=f"nsl_tier2_{slug}_") as tmp:
+                tmp_run = Path(tmp) / slug
+                tmp_run.mkdir(parents=True, exist_ok=True)
+                for item in rdir.iterdir():
+                    if item.is_file() and item.name != "audit_report.json":
+                        shutil.copy2(item, tmp_run / item.name)
+                for sub in ad_src.iterdir():
+                    if sub.is_dir() and (sub / "adapter_model.safetensors").is_file():
+                        _mount_dir_readonly_or_copy(sub, tmp_run / sub.name)
+                st_copy = json.loads((tmp_run / "gen_state.json").read_text(encoding="utf-8"))
+                prefix_old = f"results/{slug}/"
+                prefix_new = str(tmp_run.resolve()).replace("\\", "/") + "/"
+                for key in ("active_adapter_path", "training_adapter_path"):
+                    if isinstance(st_copy.get(key), str) and st_copy[key].startswith(prefix_old):
+                        st_copy[key] = prefix_new + st_copy[key][len(prefix_old) :]
+                for h in st_copy.get("promoted_history") or []:
+                    if isinstance(h.get("adapter_path"), str) and h["adapter_path"].startswith(prefix_old):
+                        h["adapter_path"] = prefix_new + h["adapter_path"][len(prefix_old) :]
+                (tmp_run / "gen_state.json").write_text(json.dumps(st_copy, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+                t2 = audit_run_dir(tmp_run, repo_root=repo_root)
+                assert t2["ok"] is True and t2["violations"] == [], f"{slug}: Tier-2 audit_run_dir failed: {t2['violations']}"
+                tier2_ok = True
+
+    rep = {
+        "ok": True,
+        "generation": state.generation,
+        "provenance_checked": len(prov),
+        "new_holdout_wins_checked": wins_checked,
+        "tier2_audit_ok": tier2_ok,
+    }
+    return rep, len(prov), tier2_ok
+
+
 def verify_all(
     results_dir: Path,
     *,
@@ -748,6 +1280,7 @@ def verify_all(
     with_adapters: list[Path] | None = None,
     require_data: bool = False,
     require_all_adapters: bool = False,
+    require_v2: bool = False,
     selected_runs: list[str] | None = None,
 ) -> dict[str, Any]:
     code_checked, bij_checked = _verify_code_shas(repo_root)
@@ -778,6 +1311,7 @@ def verify_all(
     sft_summary = _verify_sft_multiseed(results_dir)
     exp_a_summary = _verify_exp_a_baselines(results_dir)
     exp_b_summary = _verify_exp_b_continual(results_dir)
+    v2_summary = _verify_v2_artifacts(results_dir, require_v2=require_v2)
 
     slugs = tuple(selected_runs) if selected_runs else RUN_SLUGS
     for s in slugs:
@@ -789,154 +1323,19 @@ def verify_all(
     tier2_verified_count = 0
 
     for slug in slugs:
-        rdir = results_dir / slug
-        cfg = ArenaCoreConfig.from_yaml(rdir / "frozen_config.yaml")
-        cfg_sha = cfg.config_sha256()
-        st_raw = _load_strict_json(rdir / "gen_state.json")
-        state = GenState(**st_raw)
-        led = _load_strict_jsonl(rdir / "ledger.jsonl")
-        prov = _load_strict_jsonl(rdir / "provenance.jsonl")
-        snap = _load_strict_json(rdir / "audit_report.snapshot.json")
-
-        assert snap["ok"] is True and snap["violations"] == [], f"{slug}: snapshot audit not ok"
-        assert state.git_sha == EXPECTED_GIT_SHA and snap["git_sha"] == EXPECTED_GIT_SHA, f"{slug}: git_sha mismatch"
-        assert state.config_sha256 == cfg_sha == snap["config_sha256"], f"{slug}: config_sha256 mismatch"
-        assert state.lean_version and state.lean_version.strip(), f"{slug}: empty state lean_version"
-        for field_name in ("seed_sha256", "holdout_manifest_sha256", "anchor_sha256"):
-            val = str(getattr(state, field_name) or "")
-            assert _is_hex64(val), f"{slug}: invalid {field_name}={val!r}"
-
-        g0_rows = [r for r in led if r.get("event") == "gen0_baseline"]
-        rd_rows = [r for r in led if r.get("event") == "round_complete"]
-        assert len(g0_rows) == 1, f"{slug}: expected exactly 1 gen0_baseline row, got {len(g0_rows)}"
-        assert all(
-            not r.get("git_dirty")
-            and r.get("git_sha") == EXPECTED_GIT_SHA
-            and r.get("config_sha256") == cfg_sha
-            and str(r.get("lean_version") or "").strip() == state.lean_version
-            for r in led
-        ), f"{slug}: ledger header/version immutability check failed"
-        assert [r["round_index"] for r in rd_rows] == list(range(5)) and state.round_index == 5
-
-        prom_rows = [r for r in rd_rows if bool(r.get("promoted"))]
-        assert state.generation == len(state.promoted_history) == len(prom_rows) == int(snap["final_generation"])
-        assert int(rd_rows[-1]["generation_after"]) == state.generation
-        assert str(rd_rows[-1].get("training_adapter_sha256") or "") == state.training_adapter_sha256
-        exp_act = str(prom_rows[-1]["active_adapter_sha256"]) if prom_rows else "base"
-        assert state.active_adapter_sha256 == exp_act == str(rd_rows[-1].get("active_adapter_sha256") or "")
-        for suite in ("minif2f", "pooled_ood", "hf_math500"):
-            assert int(state.gen0_eval[suite]["passed"]) == int(g0_rows[0]["eval"][suite]["passed"])
-            ref_ev = prom_rows[-1]["eval"] if prom_rows else g0_rows[0]["eval"]
-            assert int(state.baseline_eval[suite]["passed"]) == int(ref_ev[suite]["passed"])
-            g0_out = state.gen0_eval[suite].get("outcomes") or {}
-            fin_out = state.baseline_eval[suite].get("outcomes") or {}
-            assert set(g0_out) == set(fin_out) and len(g0_out) == int(state.gen0_eval[suite]["total"])
-            assert sum(int(bool(v)) for v in g0_out.values()) == int(state.gen0_eval[suite]["passed"])
-            assert sum(int(bool(v)) for v in fin_out.values()) == int(state.baseline_eval[suite]["passed"])
-
-        if cache_shas:
-            assert state.seed_sha256 == cache_shas["arena_seed_v1.jsonl"]
-            assert state.holdout_manifest_sha256 == cache_shas["holdout_manifest_v1.json"]
-            assert state.anchor_sha256 == cache_shas["pure_nl_anchors_v1.jsonl"]
-
-        pz_p = rdir / "arm_f_pz_gen0.safetensors"
-        if cfg.use_arm_f:
-            assert pz_p.is_file() and sha256_file(pz_p) == state.arm_f_pz_sha256, f"{slug}: arm_f_pz sha256 mismatch"
-        else:
-            assert not pz_p.exists() and not state.arm_f_pz_sha256, f"{slug}: unexpected arm_f_pz on no_arm_f"
-
-        prov_res = verify_provenance_chain(
-            prov,
-            holdout_idx,
-            expected_git_sha=state.git_sha,
-            expected_config_sha256=cfg_sha,
-            expected_lean_version=state.lean_version,
-            expected_seed_sha256=state.seed_sha256,
-            expected_holdout_manifest_sha256=state.holdout_manifest_sha256,
-            expected_anchor_sha256=state.anchor_sha256,
-            allowed_adapter_sha256s=set(state.lineage_adapter_sha256s),
-            require_chain=True,
+        rep, n_prov, t2_ok = _verify_run_slug(
+            slug,
+            results_dir=results_dir,
+            repo_root=repo_root,
+            holdout_idx=holdout_idx,
+            cache_shas=cache_shas,
+            adapter_roots=adapter_roots,
+            require_all_adapters=require_all_adapters,
         )
-        assert prov_res["ok"] and prov_res["checked"] == len(prov) == snap["provenance_checked"], f"{slug}: provenance failure {prov_res}"
-        total_prov += len(prov)
-
-        g0_ev, fin_ev = state.gen0_eval or {}, state.baseline_eval or {}
-        mf_10, mf_01, _ = paired_discordant_counts(g0_ev["minif2f"]["outcomes"], fin_ev["minif2f"]["outcomes"])
-        ood_10, ood_01, _ = paired_discordant_counts(g0_ev["pooled_ood"]["outcomes"], fin_ev["pooled_ood"]["outcomes"])
-        if state.generation == 0:
-            assert (mf_10, mf_01, ood_10, ood_01) == (0, 0, 0, 0), f"{slug}: Gen-0 run has discordant outcomes"
-        comb_e, comb_p = mcnemar_e_value(mf_10 + ood_10, mf_01 + ood_01)
-        assert snap["cumulative"]["combined"]["n10"] == mf_10 + ood_10
-        assert snap["cumulative"]["combined"]["n01"] == mf_01 + ood_01
-        assert abs(float(snap["cumulative"]["combined"]["e"]) - comb_e) <= 1e-5
-        assert abs(float(snap["cumulative"]["combined"]["p1s"]) - comb_p) <= 1e-5
-        if prom_rows:
-            assert abs(float(prom_rows[-1]["gate"]["gen0_combined_e"]) - comb_e) <= 1e-4
-
-        wins_p = rdir / "new_holdout_wins.jsonl"
-        wins_checked = 0
-        if state.generation > 0:
-            assert wins_p.is_file(), f"{slug}: missing new_holdout_wins.jsonl for generation={state.generation}"
-            wins = _load_strict_jsonl(wins_p)
-            assert len(wins) == mf_10 + ood_10, f"{slug}: win count {len(wins)} != {mf_10 + ood_10}"
-            prom_shas = {str(h["adapter_sha256"]) for h in state.promoted_history}
-            seen_wins: set[tuple[str, str]] = set()
-            for w in wins:
-                assert w.get("git_sha") == EXPECTED_GIT_SHA, f"{slug}: win git_sha forged"
-                assert int(w.get("generation", -1)) >= 1 and int(w["generation"]) <= state.generation, f"{slug}: win generation invalid"
-                assert str(w.get("adapter_sha256") or "") in prom_shas, f"{slug}: win adapter_sha256 not in promoted_history"
-                pid, suite = str(w["id"]), str(w["suite"])
-                assert (suite, pid) not in seen_wins, f"{slug}: duplicate holdout win ({suite}, {pid})"
-                seen_wins.add((suite, pid))
-                eval_bucket = "minif2f" if suite == "minif2f" else "pooled_ood"
-                assert not bool(g0_ev[eval_bucket]["outcomes"][pid]) and bool(fin_ev[eval_bucket]["outcomes"][pid]), f"{slug}: win {pid} not a 0->1 transition"
-                hdr_ok = is_safe_lean_header(str(w["theorem_header"]))
-                assert hdr_ok[0] if isinstance(hdr_ok, tuple) else bool(hdr_ok)
-                ok_body, err = static_check_proof_body(str(w["proof_body"]))
-                assert ok_body, f"{slug}: win failed static check: {pid} -> {err}"
-                assert not (set(w.get("axioms") or []) - ALLOWED_AXIOMS), f"{slug}: bad axioms on {pid}"
-            wins_checked = len(wins)
-        else:
-            assert not wins_p.exists(), f"{slug}: unexpected new_holdout_wins.jsonl on Gen-0 run"
-
-        tier2_ok = False
-        if adapter_roots:
-            ad_src = _find_adapter_dir(adapter_roots, slug)
-            if ad_src is None:
-                if require_all_adapters:
-                    raise FileNotFoundError(f"Missing adapter dir for {slug} across {adapter_roots}")
-            else:
-                with tempfile.TemporaryDirectory(prefix=f"nsl_tier2_{slug}_") as tmp:
-                    tmp_run = Path(tmp) / slug
-                    tmp_run.mkdir(parents=True, exist_ok=True)
-                    for item in rdir.iterdir():
-                        if item.is_file() and item.name != "audit_report.json":
-                            shutil.copy2(item, tmp_run / item.name)
-                    for sub in ad_src.iterdir():
-                        if sub.is_dir() and (sub / "adapter_model.safetensors").is_file():
-                            _mount_dir_readonly_or_copy(sub, tmp_run / sub.name)
-                    st_copy = json.loads((tmp_run / "gen_state.json").read_text(encoding="utf-8"))
-                    prefix_old = f"results/{slug}/"
-                    prefix_new = str(tmp_run.resolve()).replace("\\", "/") + "/"
-                    for key in ("active_adapter_path", "training_adapter_path"):
-                        if isinstance(st_copy.get(key), str) and st_copy[key].startswith(prefix_old):
-                            st_copy[key] = prefix_new + st_copy[key][len(prefix_old) :]
-                    for h in st_copy.get("promoted_history") or []:
-                        if isinstance(h.get("adapter_path"), str) and h["adapter_path"].startswith(prefix_old):
-                            h["adapter_path"] = prefix_new + h["adapter_path"][len(prefix_old) :]
-                    (tmp_run / "gen_state.json").write_text(json.dumps(st_copy, indent=2, allow_nan=False) + "\n", encoding="utf-8")
-                    t2 = audit_run_dir(tmp_run, repo_root=repo_root)
-                    assert t2["ok"] is True and t2["violations"] == [], f"{slug}: Tier-2 audit_run_dir failed: {t2['violations']}"
-                    tier2_ok = True
-                    tier2_verified_count += 1
-
-        run_reports[slug] = {
-            "ok": True,
-            "generation": state.generation,
-            "provenance_checked": len(prov),
-            "new_holdout_wins_checked": wins_checked,
-            "tier2_audit_ok": tier2_ok,
-        }
+        run_reports[slug] = rep
+        total_prov += n_prov
+        if t2_ok:
+            tier2_verified_count += 1
 
     if adapter_roots and tier2_verified_count == 0:
         raise FileNotFoundError(f"No matching run adapter directories found under {adapter_roots}")
@@ -954,6 +1353,7 @@ def verify_all(
         "exp_a_baselines_size_bytes": exp_a_summary["size_bytes"],
         "exp_b_continual_verified": exp_b_summary["ok"],
         "exp_b_continual_size_bytes": exp_b_summary["size_bytes"],
+        "v2_artifacts_verified": v2_summary["v2_files_verified"],
         "holdout_decontam_checked": decontam_checked,
         "adapters_verified": tier2_verified_count > 0,
         "tier2_runs_verified": tier2_verified_count,
@@ -969,6 +1369,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--with-adapters", type=Path, action="append", default=None, help="Repeatable path to unpacked adapter tarball dir(s) for Tier-2 native audit_run_dir")
     ap.add_argument("--require-data", action="store_true", help="Fail if .arena_cache/arena_core/ dataset bundle is absent")
     ap.add_argument("--require-all-adapters", action="store_true", help="With --with-adapters, fail unless all selected runs pass Tier-2")
+    ap.add_argument("--require-v2", action="store_true", help="Fail unless all 9 canonical v2.0.0 results/v2_*.json artifacts exist and verify")
     ap.add_argument("--runs", type=str, default="", help="Optional comma-separated subset of run slugs to verify")
     args = ap.parse_args(argv)
 
@@ -981,6 +1382,7 @@ def main(argv: list[str] | None = None) -> None:
         with_adapters=args.with_adapters,
         require_data=args.require_data,
         require_all_adapters=args.require_all_adapters,
+        require_v2=args.require_v2,
         selected_runs=selected,
     )
     print(json.dumps(res, indent=2, allow_nan=False))

@@ -22,7 +22,7 @@ def test_sft_multiseed_zero_torch_help_and_arm_f_integrity() -> None:
         "    sys.modules[mod] = None\n"
         "import benchmarks.sft_multiseed as sm\n"
         "meta = sm.verify_arm_f_integrity()\n"
-        "assert meta['arm_f_sha256'] == sm.EXPECTED_ARM_F_SHA256 and meta['arm_f_loc'] == 179\n"
+        "assert meta['arm_f_sha256'] == sm.EXPECTED_ARM_F_SHA256 and meta['arm_f_loc'] == sm.EXPECTED_ARM_F_LOC\n"
         "args = sm.parse_args([])\n"
         "assert args.steps == 128 and args.mid_eval_step == -1 and args.lr_pareto_auto_2x is True\n"
         "assert args.offline is False and args.cache_dir.name == '.sft_bench_cache'\n"

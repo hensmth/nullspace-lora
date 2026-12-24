@@ -1,0 +1,348 @@
+\begin{thebibliography}{48}
+\providecommand{\natexlab}[1]{#1}
+\providecommand{\url}[1]{\texttt{#1}}
+\expandafter\ifx\csname urlstyle\endcsname\relax
+  \providecommand{\doi}[1]{doi: #1}\else
+  \providecommand{\doi}{doi: \begingroup \urlstyle{rm}\Url}\fi
+
+\bibitem[Austin et~al.(2021)Austin, Odena, Nye, Bosma, Michalewski, Dohan,
+  Jiang, Cai, Terry, Le, and Sutton]{austin2021mbpp}
+J.~Austin, A.~Odena, M.~Nye, M.~Bosma, H.~Michalewski, D.~Dohan, E.~Jiang,
+  C.~Cai, M.~Terry, Q.~Le, and C.~Sutton.
+\newblock Program synthesis with large language models.
+\newblock \emph{arXiv preprint arXiv:2108.07732}, 2021.
+
+\bibitem[Azerbayev et~al.(2023)Azerbayev, Piotrowski, Schoelkopf, Ayers, Radev,
+  and Avigad]{azerbayev2023proofnet}
+Z.~Azerbayev, B.~Piotrowski, H.~Schoelkopf, E.~W. Ayers, D.~Radev, and
+  J.~Avigad.
+\newblock {ProofNet}: Autoformalizing and formally proving undergraduate-level
+  mathematics.
+\newblock \emph{arXiv preprint arXiv:2302.12433}, 2023.
+
+\bibitem[Biderman et~al.(2024)Biderman, Portes, {Gonzalez Ortiz}, Paul,
+  Greengard, Jennings, King, Havens, Chiley, Frankle, Blakeney, and
+  Cunningham]{biderman2024lora}
+D.~Biderman, J.~Portes, J.~J. {Gonzalez Ortiz}, M.~Paul, P.~Greengard,
+  C.~Jennings, D.~King, S.~Havens, V.~Chiley, J.~Frankle, C.~Blakeney, and
+  J.~P. Cunningham.
+\newblock {LoRA} learns less and forgets less.
+\newblock \emph{Transactions on Machine Learning Research (TMLR)}, 2024.
+\newblock ISSN 2835-8856.
+
+\bibitem[Chaudhry et~al.(2019)Chaudhry, Ranzato, Rohrbach, and
+  Elhoseiny]{chaudhry2019agem}
+A.~Chaudhry, M.~Ranzato, M.~Rohrbach, and M.~Elhoseiny.
+\newblock Efficient lifelong learning with {A-GEM}.
+\newblock In \emph{International Conference on Learning Representations
+  (ICLR)}, 2019.
+
+\bibitem[Cobbe et~al.(2021)Cobbe, Kosaraju, Bavarian, Chen, Jun, Kaiser,
+  Plappert, Tworek, Hilton, Nakano, Hesse, and Schulman]{cobbe2021gsm8k}
+K.~Cobbe, V.~Kosaraju, M.~Bavarian, M.~Chen, H.~Jun, L.~Kaiser, M.~Plappert,
+  J.~Tworek, J.~Hilton, R.~Nakano, C.~Hesse, and J.~Schulman.
+\newblock Training verifiers to solve math word problems.
+\newblock \emph{arXiv preprint arXiv:2110.14168}, 2021.
+
+\bibitem[Collins(2003)]{collins2003weingarten}
+B.~Collins.
+\newblock Moments and cumulants of polynomial random variables on unitary
+  groups, the {Itzykson-Zuber} integral, and free probability.
+\newblock \emph{International Mathematics Research Notices}, 2003\penalty0
+  (17):\penalty0 953--982, 2003.
+
+\bibitem[Fang et~al.(2025)Fang, Jiang, Wang, Ma, Shi, Wang, He, and
+  Chua]{fang2024alphaedit}
+J.~Fang, H.~Jiang, K.~Wang, Y.~Ma, J.~Shi, X.~Wang, X.~He, and T.-S. Chua.
+\newblock {AlphaEdit}: Null-space constrained knowledge editing for language
+  models.
+\newblock In \emph{International Conference on Learning Representations
+  (ICLR)}, 2025.
+
+\bibitem[Farajtabar et~al.(2020)Farajtabar, Azizan, Mott, and
+  Li]{farajtabar2020ogd}
+M.~Farajtabar, N.~Azizan, A.~Mott, and A.~Li.
+\newblock Orthogonal gradient descent for continual learning.
+\newblock In \emph{International Conference on Artificial Intelligence and
+  Statistics (AISTATS)}, 2020.
+
+\bibitem[Grattafiori et~al.(2024)Grattafiori, Dubey, Jauhri, Pandey, Kadian,
+  Al-Dahle, et~al.]{grattafiori2024llama3}
+A.~Grattafiori, A.~Dubey, A.~Jauhri, A.~Pandey, A.~Kadian, A.~Al-Dahle, et~al.
+\newblock The {Llama 3} herd of models.
+\newblock \emph{arXiv preprint arXiv:2407.21783}, 2024.
+
+\bibitem[Guo et~al.(2025)Guo, Yang, Zhang, Song, Wang, Zhu, Xu, Zhang,
+  et~al.]{guo2025deepseekr1}
+D.~Guo, D.~Yang, H.~Zhang, J.~Song, P.~Wang, Q.~Zhu, R.~Xu, R.~Zhang, et~al.
+\newblock {DeepSeek-R1} incentivizes reasoning in {LLMs} through reinforcement
+  learning.
+\newblock \emph{Nature}, 645\penalty0 (8081):\penalty0 633--638, 2025.
+\newblock \doi{10.1038/s41586-025-09422-z}.
+
+\bibitem[Hayou et~al.(2024)Hayou, Ghosh, and Yu]{hayou2024loraplus}
+S.~Hayou, N.~Ghosh, and B.~Yu.
+\newblock {LoRA+}: Efficient low rank adaptation of large models.
+\newblock In \emph{International Conference on Machine Learning (ICML)}, 2024.
+
+\bibitem[Hendrycks et~al.(2021{\natexlab{a}})Hendrycks, Burns, Basart, Zou,
+  Mazeika, Song, and Steinhardt]{hendrycks2021mmlu}
+D.~Hendrycks, C.~Burns, S.~Basart, A.~Zou, M.~Mazeika, D.~Song, and
+  J.~Steinhardt.
+\newblock Measuring massive multitask language understanding.
+\newblock In \emph{International Conference on Learning Representations
+  (ICLR)}, 2021{\natexlab{a}}.
+
+\bibitem[Hendrycks et~al.(2021{\natexlab{b}})Hendrycks, Burns, Kadavath, Arora,
+  Basart, Tang, Song, and Steinhardt]{hendrycks2021math}
+D.~Hendrycks, C.~Burns, S.~Kadavath, A.~Arora, S.~Basart, E.~Tang, D.~Song, and
+  J.~Steinhardt.
+\newblock Measuring mathematical problem solving with the {MATH} dataset.
+\newblock In \emph{Advances in Neural Information Processing Systems (NeurIPS)
+  Datasets and Benchmarks Track}, 2021{\natexlab{b}}.
+
+\bibitem[Higham(2002)]{higham2002}
+N.~J. Higham.
+\newblock \emph{Accuracy and Stability of Numerical Algorithms}.
+\newblock Society for Industrial and Applied Mathematics (SIAM), 2nd edition,
+  2002.
+
+\bibitem[Holm(1979)]{holm1979}
+S.~Holm.
+\newblock A simple sequentially rejective multiple test procedure.
+\newblock \emph{Scandinavian Journal of Statistics}, 6\penalty0 (2):\penalty0
+  65--70, 1979.
+
+\bibitem[Horn and Johnson(2012)]{hornjohnson2012}
+R.~A. Horn and C.~R. Johnson.
+\newblock \emph{Matrix Analysis}.
+\newblock Cambridge University Press, 2nd edition, 2012.
+
+\bibitem[Hu et~al.(2022)Hu, Shen, Wallis, Allen-Zhu, Li, Wang, Wang, and
+  Chen]{hu2022lora}
+E.~J. Hu, Y.~Shen, P.~Wallis, Z.~Allen-Zhu, Y.~Li, S.~Wang, L.~Wang, and
+  W.~Chen.
+\newblock {LoRA}: Low-rank adaptation of large language models.
+\newblock In \emph{International Conference on Learning Representations
+  (ICLR)}, 2022.
+
+\bibitem[Kingma and Ba(2015)]{kingma2015adam}
+D.~P. Kingma and J.~Ba.
+\newblock Adam: A method for stochastic optimization.
+\newblock In \emph{International Conference on Learning Representations
+  (ICLR)}, 2015.
+
+\bibitem[Kirkpatrick et~al.(2017)Kirkpatrick, Pascanu, Rabinowitz, Veness,
+  Desjardins, Rusu, Milan, Quan, Ramalho, Grabska-Barwinska, Hassabis, Clopath,
+  Kumaran, and Hadsell]{kirkpatrick2017ewc}
+J.~Kirkpatrick, R.~Pascanu, N.~Rabinowitz, J.~Veness, G.~Desjardins, A.~A.
+  Rusu, K.~Milan, J.~Quan, T.~Ramalho, A.~Grabska-Barwinska, D.~Hassabis,
+  C.~Clopath, D.~Kumaran, and R.~Hadsell.
+\newblock Overcoming catastrophic forgetting in neural networks.
+\newblock \emph{Proceedings of the National Academy of Sciences (PNAS)},
+  114\penalty0 (13):\penalty0 3521--3526, 2017.
+
+\bibitem[Kopiczko et~al.(2024)Kopiczko, Blankevoort, and
+  Asano]{kopiczko2024vera}
+D.~J. Kopiczko, T.~Blankevoort, and Y.~M. Asano.
+\newblock {VeRA}: Vector-based random matrix adaptation.
+\newblock In \emph{International Conference on Learning Representations
+  (ICLR)}, 2024.
+
+\bibitem[Kwon et~al.(2023)Kwon, Li, Zhuang, Sheng, Zheng, Yu, Gonzalez, Zhang,
+  and Stoica]{kwon2023vllm}
+W.~Kwon, Z.~Li, S.~Zhuang, Y.~Sheng, L.~Zheng, C.~H. Yu, J.~E. Gonzalez,
+  H.~Zhang, and I.~Stoica.
+\newblock Efficient memory management for large language model serving with
+  {PagedAttention}.
+\newblock In \emph{ACM Symposium on Operating Systems Principles (SOSP)}, 2023.
+
+\bibitem[Lightman et~al.(2024)Lightman, Kosaraju, Burda, Edwards, Baker, Lee,
+  Leike, Schulman, Sutskever, and Cobbe]{lightman2024lets}
+H.~Lightman, V.~Kosaraju, Y.~Burda, H.~Edwards, B.~Baker, T.~Lee, J.~Leike,
+  J.~Schulman, I.~Sutskever, and K.~Cobbe.
+\newblock Let's verify step by step.
+\newblock In \emph{International Conference on Learning Representations
+  (ICLR)}, 2024.
+
+\bibitem[Lin et~al.(2022)Lin, Hilton, and Evans]{lin2022truthfulqa}
+S.~Lin, J.~Hilton, and O.~Evans.
+\newblock {TruthfulQA}: Measuring how models mimic human falsehoods.
+\newblock In \emph{Annual Meeting of the Association for Computational
+  Linguistics (ACL)}, 2022.
+
+\bibitem[Liu et~al.(2023)Liu, Xia, Wang, and Zhang]{liu2023evalplus}
+J.~Liu, C.~S. Xia, Y.~Wang, and L.~Zhang.
+\newblock Is your code generated by {ChatGPT} really correct? {R}igorous
+  evaluation of large language models for code generation.
+\newblock In \emph{Advances in Neural Information Processing Systems
+  (NeurIPS)}, 2023.
+
+\bibitem[Liu et~al.(2024)Liu, Wang, Yin, Molchanov, Wang, Cheng, and
+  Chen]{liu2024dora}
+S.-Y. Liu, C.-Y. Wang, H.~Yin, P.~Molchanov, Y.-C.~F. Wang, K.-T. Cheng, and
+  M.-H. Chen.
+\newblock {DoRA}: Weight-decomposed low-rank adaptation.
+\newblock In \emph{International Conference on Machine Learning (ICML)}, 2024.
+
+\bibitem[Liu et~al.(2025)Liu, Chen, Li, Qi, Pang, Du, Lee, and
+  Lin]{liu2025drgrpo}
+Z.~Liu, C.~Chen, W.~Li, P.~Qi, T.~Pang, C.~Du, W.~S. Lee, and M.~Lin.
+\newblock Understanding {R1-Zero}-like training: A critical perspective.
+\newblock In \emph{Conference on Language Modeling (COLM)}, 2025.
+
+\bibitem[Lopez-Paz and Ranzato(2017)]{lopezpaz2017gem}
+D.~Lopez-Paz and M.~Ranzato.
+\newblock Gradient episodic memory for continual learning.
+\newblock In \emph{Advances in Neural Information Processing Systems
+  (NeurIPS)}, 2017.
+
+\bibitem[Loshchilov and Hutter(2019)]{loshchilov2019adamw}
+I.~Loshchilov and F.~Hutter.
+\newblock Decoupled weight decay regularization.
+\newblock In \emph{International Conference on Learning Representations
+  (ICLR)}, 2019.
+
+\bibitem[McNemar(1947)]{mcnemar1947}
+Q.~McNemar.
+\newblock Note on the sampling error of the difference between correlated
+  proportions or percentages.
+\newblock \emph{Psychometrika}, 12\penalty0 (2):\penalty0 153--157, 1947.
+
+\bibitem[Meng et~al.(2023)Meng, Sharma, Andonian, Belinkov, and
+  Bau]{meng2023memit}
+K.~Meng, A.~S. Sharma, A.~Andonian, Y.~Belinkov, and D.~Bau.
+\newblock Mass-editing memory in a transformer.
+\newblock In \emph{International Conference on Learning Representations
+  (ICLR)}, 2023.
+
+\bibitem[Newcombe(1998)]{newcombe1998}
+R.~G. Newcombe.
+\newblock Improved confidence intervals for the difference between binomial
+  proportions based on paired data.
+\newblock \emph{Statistics in Medicine}, 17\penalty0 (22):\penalty0 2635--2650,
+  1998.
+
+\bibitem[Ouyang et~al.(2022)Ouyang, Wu, Jiang, Almeida, Wainwright, Mishkin,
+  Zhang, Agarwal, Slama, Ray, Schulman, Hilton, Kelton, Miller, Simens, Askell,
+  Welinder, Christiano, Leike, and Lowe]{ouyang2022instructgpt}
+L.~Ouyang, J.~Wu, X.~Jiang, D.~Almeida, C.~Wainwright, P.~Mishkin, C.~Zhang,
+  S.~Agarwal, K.~Slama, A.~Ray, J.~Schulman, J.~Hilton, F.~Kelton, L.~Miller,
+  M.~Simens, A.~Askell, P.~Welinder, P.~F. Christiano, J.~Leike, and R.~Lowe.
+\newblock Training language models to follow instructions with human feedback.
+\newblock In \emph{Advances in Neural Information Processing Systems
+  (NeurIPS)}, 2022.
+
+\bibitem[Penedo et~al.(2024)Penedo, Kydl{\'\i}{\v{c}}ek, {Ben Allal}, Lozhkov,
+  Mitchell, Raffel, {von Werra}, and Wolf]{penedo2024fineweb}
+G.~Penedo, H.~Kydl{\'\i}{\v{c}}ek, L.~{Ben Allal}, A.~Lozhkov, M.~Mitchell,
+  C.~Raffel, L.~{von Werra}, and T.~Wolf.
+\newblock The {FineWeb} datasets: Decanting the web for the finest text data at
+  scale.
+\newblock In \emph{Advances in Neural Information Processing Systems (NeurIPS)
+  Datasets and Benchmarks Track}, 2024.
+
+\bibitem[{Qwen Team}(2024)]{qwen2025qwen25}
+{Qwen Team}.
+\newblock {Qwen2.5} technical report.
+\newblock \emph{arXiv preprint arXiv:2412.15115}, 2024.
+
+\bibitem[Saha et~al.(2021)Saha, Garg, and Roy]{saha2021gpm}
+G.~Saha, I.~Garg, and K.~Roy.
+\newblock Gradient projection memory for continual learning.
+\newblock In \emph{International Conference on Learning Representations
+  (ICLR)}, 2021.
+
+\bibitem[Schulman(2020)]{schulman2020kl}
+J.~Schulman.
+\newblock Approximating {KL} divergence.
+\newblock Blog post, \url{http://joschu.net/blog/kl-approx.html}, 2020.
+
+\bibitem[Schulman et~al.(2017)Schulman, Wolski, Dhariwal, Radford, and
+  Klimov]{schulman2017ppo}
+J.~Schulman, F.~Wolski, P.~Dhariwal, A.~Radford, and O.~Klimov.
+\newblock Proximal policy optimization algorithms.
+\newblock \emph{arXiv preprint arXiv:1707.06347}, 2017.
+
+\bibitem[Shao et~al.(2024)Shao, Wang, Zhu, Xu, Song, Bi, Zhang, Zhang, Li, Wu,
+  and Guo]{shao2024deepseekmath}
+Z.~Shao, P.~Wang, Q.~Zhu, R.~Xu, J.~Song, X.~Bi, H.~Zhang, M.~Zhang, Y.~K. Li,
+  Y.~Wu, and D.~Guo.
+\newblock {DeepSeekMath}: Pushing the limits of mathematical reasoning in open
+  language models.
+\newblock \emph{arXiv preprint arXiv:2402.03300}, 2024.
+
+\bibitem[Tang et~al.(2026)Tang, Hu, Liu, Ding, Zhang, Wu, and
+  Zhang]{tang2026loranull}
+P.~Tang, X.~Hu, Y.~Liu, L.~Ding, D.~Zhang, X.~Wu, and D.~Zhang.
+\newblock Put the space of {LoRA} initialization to the extreme to preserve
+  pre-trained knowledge.
+\newblock In \emph{Proceedings of the AAAI Conference on Artificial
+  Intelligence (AAAI)}, volume~40, pages 33232--33240, 2026.
+\newblock \doi{10.1609/aaai.v40i39.40608}.
+
+\bibitem[Wang et~al.(2021)Wang, Li, Sun, and Xu]{wang2021adamnscl}
+S.~Wang, X.~Li, J.~Sun, and Z.~Xu.
+\newblock Training networks in null space of feature covariance for continual
+  learning.
+\newblock In \emph{IEEE/CVF Conference on Computer Vision and Pattern
+  Recognition (CVPR)}, 2021.
+
+\bibitem[Wang et~al.(2023)Wang, Chen, Ge, Xia, Bao, Zheng, Zhang, Gui, and
+  Huang]{wang2023olora}
+X.~Wang, T.~Chen, Q.~Ge, H.~Xia, R.~Bao, R.~Zheng, Q.~Zhang, T.~Gui, and
+  X.~Huang.
+\newblock Orthogonal subspace learning for language model continual learning.
+\newblock In \emph{Findings of the Association for Computational Linguistics:
+  EMNLP}, 2023.
+
+\bibitem[Xin et~al.(2025)Xin, Ren, Song, Shao, Zhao, Wang, Liu, Zhang, Lu, Du,
+  Gao, Zhu, Yang, Gou, Wu, Luo, and Ruan]{xin2025deepseekprover}
+H.~Xin, Z.~Z. Ren, J.~Song, Z.~Shao, W.~Zhao, H.~Wang, B.~Liu, L.~Zhang, X.~Lu,
+  Q.~Du, W.~Gao, Q.~Zhu, D.~Yang, Z.~Gou, Z.~F. Wu, F.~Luo, and C.~Ruan.
+\newblock {DeepSeek-Prover-V1.5}: Harnessing proof assistant feedback for
+  reinforcement learning and {Monte-Carlo} tree search.
+\newblock In \emph{International Conference on Learning Representations
+  (ICLR)}, 2025.
+
+\bibitem[Xiong and Xie(2026)]{xiong2026oplora}
+Y.~Xiong and X.~Xie.
+\newblock {OPLoRA}: Orthogonal projection {LoRA} prevents catastrophic
+  forgetting during parameter-efficient fine-tuning.
+\newblock In \emph{Proceedings of the AAAI Conference on Artificial
+  Intelligence (AAAI)}, volume~40, pages 34088--34096, 2026.
+\newblock \doi{10.1609/aaai.v40i40.40703}.
+
+\bibitem[Zenke et~al.(2017)Zenke, Poole, and Ganguli]{zenke2017si}
+F.~Zenke, B.~Poole, and S.~Ganguli.
+\newblock Continual learning through synaptic intelligence.
+\newblock In \emph{International Conference on Machine Learning (ICML)}, 2017.
+
+\bibitem[Zhang et~al.(2025)Zhang, You, Panda, and Goldstein]{zhang2025lori}
+J.~Zhang, J.~You, A.~Panda, and T.~Goldstein.
+\newblock {LoRI}: Reducing cross-task interference in multi-task low-rank
+  adaptation.
+\newblock In \emph{Conference on Language Modeling (COLM)}, 2025.
+
+\bibitem[Zheng et~al.(2022)Zheng, Han, and Polu]{zheng2022minif2f}
+K.~Zheng, J.~M. Han, and S.~Polu.
+\newblock {miniF2F}: A cross-system benchmark for formal olympiad-level
+  mathematics.
+\newblock In \emph{International Conference on Learning Representations
+  (ICLR)}, 2022.
+
+\bibitem[Zhou et~al.(2023)Zhou, Lu, Mishra, Brahma, Basu, Luan, Zhou, and
+  Hou]{zhou2023ifeval}
+J.~Zhou, T.~Lu, S.~Mishra, S.~Brahma, S.~Basu, Y.~Luan, D.~Zhou, and L.~Hou.
+\newblock Instruction-following evaluation for large language models.
+\newblock \emph{arXiv preprint arXiv:2311.07911}, 2023.
+
+\bibitem[Zhu et~al.(2024)Zhu, Greenewald, Nadjahi, {S{\'a}ez de Oc{\'a}riz
+  Borde}, Gabrielsson, Choshen, Ghassemi, Yurochkin, and
+  Solomon]{zhu2024asymmetry}
+J.~Zhu, K.~Greenewald, K.~Nadjahi, H.~{S{\'a}ez de Oc{\'a}riz Borde}, R.~B.
+  Gabrielsson, L.~Choshen, M.~Ghassemi, M.~Yurochkin, and J.~Solomon.
+\newblock Asymmetry in low-rank adapters of foundation models.
+\newblock In \emph{International Conference on Machine Learning (ICML)}, 2024.
+
+\end{thebibliography}

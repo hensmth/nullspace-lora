@@ -30,8 +30,11 @@ if (_REPO_ROOT / "nullspace_lora").is_dir() and str(_REPO_ROOT) not in sys.path:
 # 1. Constants, Dataset Pins & Lazy Imports (zero top-level torch/HF imports)
 # =============================================================================
 
-EXPECTED_ARM_F_SHA256 = "0d48ca8dbb751c2a257eaa3e11ba5319b890b9642a1136f0a6cb327937d8c674"
-EXPECTED_ARM_F_LOC = 179
+EXPECTED_ARM_F_V1_SHA256 = "0d48ca8dbb751c2a257eaa3e11ba5319b890b9642a1136f0a6cb327937d8c674"
+EXPECTED_ARM_F_V2_SHA256 = "d9fdbaade7eda8507f5974e861053c6d5c8f11a65d8dc1bd383e62f0c048d53b"
+EXPECTED_ARM_F_SHA256 = EXPECTED_ARM_F_V2_SHA256
+EXPECTED_ARM_F_LOC = 186
+ALLOWED_ARM_F_SPECS = frozenset({(EXPECTED_ARM_F_V1_SHA256, 179), (EXPECTED_ARM_F_V2_SHA256, 186)})
 EXPECTED_FINEWEB_SHA16 = "53d829cb69b3817a"
 MODEL_ID = "Qwen/Qwen2.5-7B-Instruct"
 MODEL_REV = "a09a35458c702b33eeacc393d103063234e8bc28"
@@ -109,10 +112,8 @@ def verify_arm_f_integrity() -> dict[str, Any]:
     p = Path(spec.origin).resolve()
     digest = sha256_file(p)
     loc = len(p.read_text(encoding="utf-8").splitlines())
-    if digest != EXPECTED_ARM_F_SHA256:
-        raise RuntimeError(f"arm_f.py SHA mismatch: {digest} != {EXPECTED_ARM_F_SHA256}")
-    if loc != EXPECTED_ARM_F_LOC:
-        raise RuntimeError(f"arm_f.py LOC mismatch: {loc} != {EXPECTED_ARM_F_LOC}")
+    if (digest, loc) not in ALLOWED_ARM_F_SPECS:
+        raise RuntimeError(f"arm_f.py (sha, loc) mismatch: ({digest}, {loc}) not in {sorted(ALLOWED_ARM_F_SPECS)}")
     return {"arm_f_sha256": digest, "arm_f_loc": loc}
 
 

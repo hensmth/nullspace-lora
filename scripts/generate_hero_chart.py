@@ -1,4 +1,4 @@
-"""Deterministic stdlib-only SVG generator for all 4 NullSpace-LoRA figures (+ optional Chrome 2x PNG export)."""
+"""Deterministic stdlib-only SVG generator for all 10 NullSpace-LoRA figures (+ optional Chrome 2x PNG export)."""
 
 from __future__ import annotations
 
@@ -12,8 +12,14 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 import zlib
+from html import escape as _svg_esc
 from pathlib import Path
 from typing import Any
+
+if str(_REPO_ROOT := Path(__file__).resolve().parent.parent) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from scripts._figure_data import load_all_v2_figure_data  # noqa: E402
 
 BLUE = "#0072B2"
 VERMILION = "#D55E00"
@@ -1070,6 +1076,8 @@ def _find_chrome_binary() -> str:
     cands = [
         r"C:\Program Files\Google\Chrome\Application\chrome.exe",
         r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
         "/usr/bin/google-chrome",
         "/usr/bin/chromium",
         "/usr/bin/chromium-browser",
@@ -1078,11 +1086,11 @@ def _find_chrome_binary() -> str:
     for c in cands:
         if Path(c).is_file():
             return c
-    for name in ("google-chrome", "chromium", "chromium-browser", "chrome"):
+    for name in ("google-chrome", "chromium", "chromium-browser", "chrome", "msedge"):
         found = shutil.which(name)
         if found:
             return found
-    raise FileNotFoundError("Could not locate Chrome/Chromium for --export-png rendering")
+    raise FileNotFoundError("Could not locate Chrome/Chromium/Edge for --export-png rendering")
 
 
 def export_svgs_to_png(svg_paths: list[Path], out_dir: Path) -> None:
@@ -1136,16 +1144,599 @@ def _write_or_check(out_path: Path, rendered: str, *, check: bool) -> int:
     return 0
 
 
+# =============================================================================
+# v2.0.0 Pure-Stdlib Dual SVG Figures (assets/fig1..fig6_*.svg, horizontal labels only)
+# =============================================================================
+
+V2_SVG_NAMES: tuple[str, ...] = (
+    "fig1_mechanism_arcsin.svg",
+    "fig2_systems_frontier.svg",
+    "fig3_sft_continual.svg",
+    "fig4_online_rlvr_grpo.svg",
+    "fig5_ablations_3a_3c.svg",
+    "fig6_ablations_3d_3e.svg",
+)
+
+
+def _svg_open(w: int, h: int, title: str, subtitle: str) -> list[str]:
+    return [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" role="img" aria-label="{_svg_esc(title)}">',
+        f'  <rect x="0" y="0" width="{w}" height="{h}" rx="12" fill="#F8FAFC" stroke="{CARD_BORDER}" stroke-width="1"/>',
+        f'  <text x="28" y="36" font-family="{FONT_SANS}" font-size="18" font-weight="700" fill="{INK}">{_svg_esc(title)}</text>',
+        f'  <text x="28" y="56" font-family="{FONT_SANS}" font-size="11.5" font-weight="400" fill="{MUTED}">{_svg_esc(subtitle)}</text>',
+    ]
+
+
+def _svg_card(p: list[str], x: float, y: float, w: float, h: float, title: str, *, y_unit: str = "") -> None:
+    p.append(f'  <rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{h:.1f}" rx="8" fill="{CARD_BG}" stroke="{CARD_BORDER}" stroke-width="1"/>')
+    p.append(f'  <text x="{x + 16:.1f}" y="{y + 24:.1f}" font-family="{FONT_SANS}" font-size="13" font-weight="700" fill="{INK}">{_svg_esc(title)}</text>')
+    if y_unit:
+        p.append(f'  <text x="{x + w - 16:.1f}" y="{y + 24:.1f}" text-anchor="end" font-family="{FONT_SANS}" font-size="10.5" font-weight="400" fill="{MUTED}">{_svg_esc(y_unit)}</text>')
+
+
+def _svg_txt(
+    p: list[str],
+    x: float,
+    y: float,
+    text: str,
+    *,
+    size: float = 11.0,
+    weight: str = "400",
+    fill: str = INK,
+    anchor: str = "start",
+    mono: bool = False,
+) -> None:
+    fam = FONT_MONO if mono else FONT_SANS
+    anc = f' text-anchor="{anchor}"' if anchor != "start" else ""
+    p.append(f'  <text x="{x:.1f}" y="{y:.1f}"{anc} font-family="{fam}" font-size="{size:g}" font-weight="{weight}" fill="{fill}">{_svg_esc(text)}</text>')
+
+
+def build_v2_fig1_svg(d: dict[str, Any]) -> str:
+    w, h = 1120, 470
+    tr = d["leak_trajectory_3d"]
+    exp = math.ceil(math.log10(max(max(tr["full_pullback"]), 1e-12)))
+    rels = [abs(m["pred_step1"] - m["emp_step1"]) / m["emp_step1"] * 100.0 for m in d["models"]]
+    p = _svg_open(
+        w,
+        h,
+        "Fig 1: Exact Grothendieck Arcsin Law & 4-Task Orthogonal Pullback",
+        f"Step-1 AdamW off-subspace leakage (s42) matches Theorem 1 within {min(rels):.2f}-{max(rels):.2f}%; post-step pullback holds cumulative leak <1e{exp}%.",
+    )
+    # Left Card: Step-1 Arcsin
+    _svg_card(p, 24, 74, 520, 368, "(a) Step-1 AdamW Arcsin Leakage", y_unit="Off-Subspace Leak (%)")
+    gx0, gy0, gx1, gy1 = 76.0, 140.0, 516.0, 384.0
+    ymax = 50.0
+    for tick in (0, 10, 20, 30, 40, 50):
+        yy = gy1 - (tick / ymax) * (gy1 - gy0)
+        p.append(f'  <line x1="{gx0:.1f}" y1="{yy:.1f}" x2="{gx1:.1f}" y2="{yy:.1f}" stroke="{GRID}" stroke-width="1"/>')
+        _svg_txt(p, gx0 - 10, yy + 4, f"{tick}%", size=10.5, fill=MUTED, anchor="end")
+    p.append(f'  <line x1="{gx0:.1f}" y1="{gy1:.1f}" x2="{gx1:.1f}" y2="{gy1:.1f}" stroke="{INK}" stroke-width="1.2"/>')
+    haar_y = gy1 - (d["universal_haar"] * 100.0 / ymax) * (gy1 - gy0)
+    p.append(f'  <line x1="{gx0:.1f}" y1="{haar_y:.1f}" x2="{gx1:.1f}" y2="{haar_y:.1f}" stroke="#334155" stroke-width="1.3" stroke-dasharray="6,4"/>')
+    _svg_txt(p, gx1 - 6, haar_y - 26, f"Haar Law: {d['universal_haar']*100:.2f}%", size=10.5, weight="600", fill="#334155", anchor="end")
+    # Legend row cleanly above bars
+    p.append(f'  <rect x="82" y="114" width="12" height="10" rx="2" fill="{VERMILION}"/>')
+    _svg_txt(p, 100, 123, "Empirical Raw Step-1", size=10.5, fill=INK)
+    p.append(f'  <rect x="242" y="114" width="12" height="10" rx="2" fill="{BLUE}"/>')
+    _svg_txt(p, 260, 123, "Theorem 1 Prediction", size=10.5, fill=INK)
+
+    centers = [184.0, 402.0]
+    bw = 56.0
+    for cx, m in zip(centers, d["models"], strict=True):
+        emp = m["emp_step1"] * 100.0
+        pred = m["pred_step1"] * 100.0
+        he = (emp / ymax) * (gy1 - gy0)
+        hp = (pred / ymax) * (gy1 - gy0)
+        p.append(f'  <rect x="{cx - bw - 4:.1f}" y="{gy1 - he:.1f}" width="{bw:.1f}" height="{he:.1f}" rx="3" fill="{VERMILION}"/>')
+        p.append(f'  <rect x="{cx + 4:.1f}" y="{gy1 - hp:.1f}" width="{bw:.1f}" height="{hp:.1f}" rx="3" fill="{BLUE}"/>')
+        _svg_txt(p, cx - bw / 2 - 4, gy1 - he - 7, f"{emp:.2f}%", size=10.5, weight="700", fill=VERMILION, anchor="middle")
+        _svg_txt(p, cx + bw / 2 + 4, gy1 - hp - 7, f"{pred:.2f}%", size=10.5, weight="700", fill=BLUE, anchor="middle")
+        _svg_txt(p, cx, gy1 + 22, m["label"], size=11.5, weight="600", fill=INK, anchor="middle")
+
+    # Right Card: 4-Task Drift (Ablation 3D)
+    _svg_card(p, 568, 74, 528, 368, "(b) 4-Task Drift (Abl. 3D)", y_unit="Cum. Leak (%)")
+    rx0, ry0, rx1, ry1 = 626.0, 140.0, 1066.0, 384.0
+    rymax = 24.0
+    for tick in (0, 6, 12, 18, 24):
+        yy = ry1 - (tick / rymax) * (ry1 - ry0)
+        p.append(f'  <line x1="{rx0:.1f}" y1="{yy:.1f}" x2="{rx1:.1f}" y2="{yy:.1f}" stroke="{GRID}" stroke-width="1"/>')
+        _svg_txt(p, rx0 - 10, yy + 4, f"{tick}%", size=10.5, fill=MUTED, anchor="end")
+    p.append(f'  <line x1="{rx0:.1f}" y1="{ry1:.1f}" x2="{rx1:.1f}" y2="{ry1:.1f}" stroke="{INK}" stroke-width="1.2"/>')
+    xs = [rx0 + 40.0 + i * 120.0 for i in range(4)]
+
+    def _poly(vals: list[float], col: str, dash: str = "") -> None:
+        pts = " ".join(f"{x:.1f},{ry1 - (v / rymax) * (ry1 - ry0):.1f}" for x, v in zip(xs, vals, strict=True))
+        da = f' stroke-dasharray="{dash}"' if dash else ""
+        p.append(f'  <polyline points="{pts}" fill="none" stroke="{col}" stroke-width="2.5"{da}/>')
+        for x, v in zip(xs, vals, strict=True):
+            yy = ry1 - (v / rymax) * (ry1 - ry0)
+            p.append(f'  <circle cx="{x:.1f}" cy="{yy:.1f}" r="4.5" fill="{col}" stroke="#FFFFFF" stroke-width="1.2"/>')
+
+    _poly(tr["grad_only_reset"], AMBER, "6,4")
+    _poly(tr["grad_only_persist"], VERMILION)
+    _poly(tr["full_pullback"], BLUE)
+    for x, lbl, vp in zip(xs, tr["tasks"], tr["grad_only_persist"], strict=True):
+        _svg_txt(p, x, ry1 + 22, lbl, size=11.5, weight="600", fill=INK, anchor="middle")
+        yy = ry1 - (vp / rymax) * (ry1 - ry0)
+        _svg_txt(p, x, yy + 20, f"{vp:.1f}%", size=10.5, weight="600", fill=VERMILION, anchor="middle")
+    _svg_txt(p, xs[2] + 40, ry1 - 14, f"NullSpace-LoRA: 0.00% (<1e{exp}%)", size=11.0, weight="700", fill=BLUE, anchor="middle")
+    # Legend safely in middle open band y=278..330
+    p.append(f'  <line x1="640" y1="286" x2="664" y2="286" stroke="{AMBER}" stroke-width="2.5" stroke-dasharray="5,3"/>')
+    _svg_txt(p, 672, 290, "Grad-Only (Reset AdamW)", size=10.5, fill=INK)
+    p.append(f'  <line x1="640" y1="308" x2="664" y2="308" stroke="{VERMILION}" stroke-width="2.5"/>')
+    _svg_txt(p, 672, 312, "Grad-Only (Persist AdamW)", size=10.5, fill=INK)
+    p.append(f'  <line x1="640" y1="330" x2="664" y2="330" stroke="{BLUE}" stroke-width="2.5"/>')
+    _svg_txt(p, 672, 334, "NullSpace-LoRA (Post-Step Pullback)", size=10.5, weight="600", fill=BLUE)
+    p.append("</svg>\n")
+    return "\n".join(p)
+
+
+def build_v2_fig2_svg(d: dict[str, Any]) -> str:
+    w, h = 1120, 470
+    sp_l = d["calib_sec"]["Llama-3.1-8B"]["LoRA-Null (C=128)"] / d["calib_sec"]["Llama-3.1-8B"]["NullSpace-LoRA"]
+    sp_q = d["calib_sec"]["Qwen2.5-7B"]["LoRA-Null (C=128)"] / d["calib_sec"]["Qwen2.5-7B"]["NullSpace-LoRA"]
+    cr_lo = d["cache_mib"]["Llama-3.1-8B"]["LoRA-Null (C=128)"] / d["cache_mib"]["Llama-3.1-8B"]["NullSpace-LoRA"]
+    cr_hi = d["cache_mib"]["Qwen2.5-7B"]["OPLoRA (k=128)"] / d["cache_mib"]["Qwen2.5-7B"]["NullSpace-LoRA"]
+    mb_q, mb_l = d["microbench"]["qwen25_7b"], d["microbench"]["llama31_8b"]
+    max_oh = max(float(mb_q["causal_overhead_b_vs_a_pct"]), float(mb_l["causal_overhead_b_vs_a_pct"]))
+    p = _svg_open(
+        w,
+        h,
+        "Fig 2: Systems Frontier -- Calibration Cost, Artifact Footprint & Step Overhead",
+        f"NullSpace-LoRA calibrates {sp_l:.1f}x-{sp_q:.1f}x faster than LoRA-Null, stores {cr_lo:.0f}x-{cr_hi:.0f}x smaller artifacts, and adds <={max_oh:.2f}% step overhead.",
+    )
+    # 3 equal cards: 24..364, 384..724, 744..1096
+    _svg_card(p, 24, 74, 344, 368, "(a) Cold Calibration (s, log)")
+    _svg_card(p, 384, 74, 344, 368, "(b) Cache Footprint (MiB, log)")
+    _svg_card(p, 744, 74, 352, 368, "(c) Causal Step Overhead (%)")
+
+    # Card A: log10 scale from 1s to 1000s
+    ax0, ay0, ax1, ay1 = 70.0, 146.0, 350.0, 382.0
+    for tick in (1, 10, 100, 1000):
+        yy = ay1 - (math.log10(tick) / 3.0) * (ay1 - ay0)
+        p.append(f'  <line x1="{ax0:.1f}" y1="{yy:.1f}" x2="{ax1:.1f}" y2="{yy:.1f}" stroke="{GRID}" stroke-width="1"/>')
+        _svg_txt(p, ax0 - 8, yy + 4, f"{tick}s", size=10.0, fill=MUTED, anchor="end")
+    p.append(f'  <line x1="{ax0:.1f}" y1="{ay1:.1f}" x2="{ax1:.1f}" y2="{ay1:.1f}" stroke="{INK}" stroke-width="1.2"/>')
+    p.append(f'  <rect x="74" y="114" width="11" height="10" rx="2" fill="{BLUE}"/>')
+    _svg_txt(p, 90, 123, "Qwen2.5-7B", size=10.5, fill=INK)
+    p.append(f'  <rect x="192" y="114" width="11" height="10" rx="2" fill="{TEAL}"/>')
+    _svg_txt(p, 208, 123, "Llama-3.1-8B", size=10.5, fill=INK)
+    qa = [
+        ("NS", d["calib_sec"]["Qwen2.5-7B"]["NullSpace-LoRA"], d["calib_sec"]["Llama-3.1-8B"]["NullSpace-LoRA"]),
+        ("OPLoRA", d["calib_sec"]["Qwen2.5-7B"]["OPLoRA (k=128)"], d["calib_sec"]["Llama-3.1-8B"]["OPLoRA (k=128)"]),
+        ("LN-64", d["calib_sec"]["Qwen2.5-7B"]["LoRA-Null (k=64)"], 0.0),
+        ("LN-128", d["calib_sec"]["Qwen2.5-7B"]["LoRA-Null (C=128)"], d["calib_sec"]["Llama-3.1-8B"]["LoRA-Null (C=128)"]),
+    ]
+    for i, (lbl, qv, lv) in enumerate(qa):
+        cx = ax0 + 36.0 + i * 70.0
+        hq = (math.log10(max(qv, 1.0)) / 3.0) * (ay1 - ay0)
+        p.append(f'  <rect x="{cx - 21:.1f}" y="{ay1 - hq:.1f}" width="20" height="{hq:.1f}" rx="2" fill="{BLUE}"/>')
+        if lv > 0:
+            hl = (math.log10(max(lv, 1.0)) / 3.0) * (ay1 - ay0)
+            p.append(f'  <rect x="{cx + 1:.1f}" y="{ay1 - hl:.1f}" width="20" height="{hl:.1f}" rx="2" fill="{TEAL}"/>')
+        if i == 0:
+            _svg_txt(p, cx - 12, ay1 - hq - 7, f"{qv:.1f}s", size=9.5, weight="700", fill=BLUE, anchor="middle")
+        elif i == 3:
+            _svg_txt(p, cx - 10, ay1 - hq - 7, f"{qv:.0f}s", size=9.5, weight="600", fill=BLUE, anchor="middle")
+        _svg_txt(p, cx, ay1 + 20, lbl, size=10.5, weight="600", fill=INK, anchor="middle")
+
+    # Card B: log10 scale from 0.2 MiB to 4000 MiB (shift +0.5 so 0.3..5000 -> 0..4.2)
+    bx0, by0, bx1, by1 = 442.0, 146.0, 710.0, 382.0
+    for tick, tlbl in ((1, "1 MiB"), (10, "10 MiB"), (100, "100 MiB"), (1024, "1 GiB")):
+        yy = by1 - ((math.log10(tick) + 0.5) / 4.2) * (by1 - by0)
+        p.append(f'  <line x1="{bx0:.1f}" y1="{yy:.1f}" x2="{bx1:.1f}" y2="{yy:.1f}" stroke="{GRID}" stroke-width="1"/>')
+        _svg_txt(p, bx0 - 8, yy + 4, tlbl, size=9.5, fill=MUTED, anchor="end")
+    p.append(f'  <line x1="{bx0:.1f}" y1="{by1:.1f}" x2="{bx1:.1f}" y2="{by1:.1f}" stroke="{INK}" stroke-width="1.2"/>')
+    qm = d["cache_mib"]["Qwen2.5-7B"]
+    lm = d["cache_mib"]["Llama-3.1-8B"]
+    qg = d["cache_gib"]["Qwen2.5-7B"]
+    lg = d["cache_gib"]["Llama-3.1-8B"]
+    qb = [
+        ("NullSpace", qm["NullSpace-LoRA"], lm["NullSpace-LoRA"], f"{qm['NullSpace-LoRA']:.2f}-{lm['NullSpace-LoRA']:.2f} MiB"),
+        ("LoRA-Null", qm["LoRA-Null (C=128)"], lm["LoRA-Null (C=128)"], f"{qm['LoRA-Null (C=128)']:.0f}-{lm['LoRA-Null (C=128)']:.0f} MiB"),
+        ("OPLoRA", qm["OPLoRA (k=128)"], lm["OPLoRA (k=128)"], f"{qg['OPLoRA (k=128)']:.2f}-{lg['OPLoRA (k=128)']:.2f} GiB"),
+    ]
+    for i, (lbl, qv, lv, ann) in enumerate(qb):
+        cx = bx0 + 46.0 + i * 88.0
+        hq = ((math.log10(max(qv, 0.4)) + 0.5) / 4.2) * (by1 - by0)
+        hl = ((math.log10(max(lv, 0.4)) + 0.5) / 4.2) * (by1 - by0)
+        p.append(f'  <rect x="{cx - 23:.1f}" y="{by1 - hq:.1f}" width="22" height="{hq:.1f}" rx="2" fill="{BLUE}"/>')
+        p.append(f'  <rect x="{cx + 1:.1f}" y="{by1 - hl:.1f}" width="22" height="{hl:.1f}" rx="2" fill="{TEAL}"/>')
+        _svg_txt(p, cx, by1 - max(hq, hl) - 8, ann, size=10.0, weight=("700" if i == 0 else "600"), fill=(BLUE if i == 0 else INK), anchor="middle")
+        _svg_txt(p, cx, by1 + 20, lbl, size=10.5, weight="600", fill=INK, anchor="middle")
+
+    # Card C: Palindromic [A,B,C,C,B,A]x6 Overhead (0..5.5%)
+    cx0, cy0, cx1, cy1 = 796.0, 146.0, 1076.0, 382.0
+    cmax = 5.5
+    for tick in (0, 1, 2, 3, 4, 5):
+        yy = cy1 - (tick / cmax) * (cy1 - cy0)
+        p.append(f'  <line x1="{cx0:.1f}" y1="{yy:.1f}" x2="{cx1:.1f}" y2="{yy:.1f}" stroke="{GRID}" stroke-width="1"/>')
+        _svg_txt(p, cx0 - 8, yy + 4, f"{tick}%", size=10.0, fill=MUTED, anchor="end")
+    p.append(f'  <line x1="{cx0:.1f}" y1="{cy1:.1f}" x2="{cx1:.1f}" y2="{cy1:.1f}" stroke="{INK}" stroke-width="1.2"/>')
+    gate_y = cy1 - (1.5 / cmax) * (cy1 - cy0)
+    p.append(f'  <line x1="{cx0:.1f}" y1="{gate_y:.1f}" x2="{cx1:.1f}" y2="{gate_y:.1f}" stroke="{VERMILION}" stroke-width="1.2" stroke-dasharray="5,4"/>')
+    p.append(f'  <rect x="800" y="114" width="11" height="10" rx="2" fill="{BLUE}"/>')
+    _svg_txt(p, 816, 123, "Fast (0 sync)", size=10.5, fill=INK)
+    p.append('  <rect x="920" y="114" width="11" height="10" rx="2" fill="#64748B"/>')
+    _svg_txt(p, 936, 123, "Ref (sync)", size=10.5, fill=INK)
+    citems = [
+        ("Qwen2.5-7B", float(mb_q["causal_overhead_b_vs_a_pct"]), float(mb_q["causal_overhead_c_vs_a_pct"])),
+        ("Llama-3.1-8B", float(mb_l["causal_overhead_b_vs_a_pct"]), float(mb_l["causal_overhead_c_vs_a_pct"])),
+    ]
+    for i, (lbl, fv, rv) in enumerate(citems):
+        xc = cx0 + 74.0 + i * 136.0
+        hf = (fv / cmax) * (cy1 - cy0)
+        hr = (rv / cmax) * (cy1 - cy0)
+        p.append(f'  <rect x="{xc - 36:.1f}" y="{cy1 - hf:.1f}" width="34" height="{hf:.1f}" rx="2" fill="{BLUE}"/>')
+        p.append(f'  <rect x="{xc + 2:.1f}" y="{cy1 - hr:.1f}" width="34" height="{hr:.1f}" rx="2" fill="#64748B"/>')
+        _svg_txt(p, xc - 22, cy1 - hf - 8, f"+{fv:.2f}%", size=10.0, weight="700", fill=BLUE, anchor="middle")
+        _svg_txt(p, xc + 20, cy1 - hr - 8, f"+{rv:.1f}%", size=10.0, weight="600", fill="#475569", anchor="middle")
+        _svg_txt(p, xc, cy1 + 20, lbl, size=10.5, weight="600", fill=INK, anchor="middle")
+    p.append("</svg>\n")
+    return "\n".join(p)
+
+
+def _scatter_card_svg(
+    p: list[str],
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    title: str,
+    *,
+    xmin: float,
+    xmax: float,
+    ymin: float,
+    ymax: float,
+    xticks: list[tuple[float, str]],
+    yticks: list[tuple[float, str]],
+    xlabel: str,
+    y_unit: str,
+    points: list[tuple[float, float, str, str, float, float, bool]],
+    base_y: float | None = None,
+    base_lbl: str = "",
+) -> None:
+    _svg_card(p, x, y, w, h, title, y_unit=y_unit)
+    gx0, gy0, gx1, gy1 = x + 58.0, y + 50.0, x + w - 26.0, y + h - 54.0
+
+    def sx(v: float) -> float:
+        return gx0 + ((v - xmin) / (xmax - xmin)) * (gx1 - gx0)
+
+    def sy(v: float) -> float:
+        return gy1 - ((v - ymin) / (ymax - ymin)) * (gy1 - gy0)
+
+    for tv, tl in yticks:
+        yy = sy(tv)
+        p.append(f'  <line x1="{gx0:.1f}" y1="{yy:.1f}" x2="{gx1:.1f}" y2="{yy:.1f}" stroke="{GRID}" stroke-width="1"/>')
+        _svg_txt(p, gx0 - 8, yy + 4, tl, size=10.0, fill=MUTED, anchor="end")
+    for tv, tl in xticks:
+        xx = sx(tv)
+        p.append(f'  <line x1="{xx:.1f}" y1="{gy0:.1f}" x2="{xx:.1f}" y2="{gy1:.1f}" stroke="{GRID}" stroke-width="1"/>')
+        _svg_txt(p, xx, gy1 + 18, tl, size=10.0, fill=MUTED, anchor="middle")
+    p.append(f'  <line x1="{gx0:.1f}" y1="{gy1:.1f}" x2="{gx1:.1f}" y2="{gy1:.1f}" stroke="{INK}" stroke-width="1.2"/>')
+    p.append(f'  <line x1="{gx0:.1f}" y1="{gy0:.1f}" x2="{gx0:.1f}" y2="{gy1:.1f}" stroke="{INK}" stroke-width="1.2"/>')
+    _svg_txt(p, (gx0 + gx1) / 2.0, gy1 + 38, xlabel, size=10.5, weight="600", fill=MUTED, anchor="middle")
+    if base_y is not None:
+        by = sy(base_y)
+        p.append(f'  <line x1="{gx0:.1f}" y1="{by:.1f}" x2="{gx1:.1f}" y2="{by:.1f}" stroke="#64748B" stroke-width="1.3" stroke-dasharray="6,4"/>')
+        _svg_txt(p, gx1 - 6, by + 15, base_lbl, size=10.0, fill="#475569", anchor="end")
+    for px, py, lbl, col, dx, dy, is_bold in points:
+        cx, cy = sx(px), sy(py)
+        r = 7.0 if is_bold else 5.5
+        p.append(f'  <circle cx="{cx:.1f}" cy="{cy:.1f}" r="{r:g}" fill="{col}" stroke="#FFFFFF" stroke-width="1.5"/>')
+        anchor = "end" if dx < -8 else "start"
+        _svg_txt(p, cx + dx, cy + dy, lbl, size=(11.0 if is_bold else 10.5), weight=("700" if is_bold else "600"), fill=col, anchor=anchor)
+
+
+def build_v2_fig3_svg(d: dict[str, Any]) -> str:
+    w, h = 1120, 470
+    cq = d["continual"]["Qwen2.5-7B"]
+    cl = d["continual"]["Llama-3.1-8B"]
+    rq = cq["lori_d"]["auc_kl_mean"] / cq["nullspace_lora_fast"]["auc_kl_mean"]
+    rl = cl["lori_d"]["auc_kl_mean"] / cl["nullspace_lora_fast"]["auc_kl_mean"]
+    p = _svg_open(
+        w,
+        h,
+        "Fig 3: Cross-Architecture 4-Task Continual Frontier (S=2, T1-T4)",
+        f"NullSpace-LoRA achieves #1 AvgTask on Qwen2.5-7B ({cq['nullspace_lora_fast']['avg_task_mean']:.2f}%) and Llama-3.1-8B ({cl['nullspace_lora_fast']['avg_task_mean']:.2f}%) at {rq:.2f}x / {rl:.2f}x lower AUC-KL than LoRI-D.",
+    )
+    pts_q = [
+        (cq["nullspace_lora_fast"]["auc_kl_mean"], cq["nullspace_lora_fast"]["avg_task_mean"], "NullSpace-LoRA", BLUE, 10, -8, True),
+        (cq["lora_null_fullrank"]["auc_kl_mean"], cq["lora_null_fullrank"]["avg_task_mean"], "LoRA-Null", TEAL, 10, 14, False),
+        (cq["o_lora"]["auc_kl_mean"], cq["o_lora"]["avg_task_mean"], "O-LoRA", "#0284C7", 10, 14, False),
+        (cq["lori_d"]["auc_kl_mean"], cq["lori_d"]["avg_task_mean"], "LoRI-D", VERMILION, -10, -10, False),
+        (cq["lori_s"]["auc_kl_mean"], cq["lori_s"]["avg_task_mean"], "LoRI-S", "#64748B", -10, 14, False),
+        (cq["oplora"]["auc_kl_mean"], cq["oplora"]["avg_task_mean"], "OPLoRA", AMBER, -10, 18, False),
+    ]
+    _scatter_card_svg(
+        p,
+        24,
+        74,
+        524,
+        368,
+        "(a) Qwen2.5-7B 4-Task Continual (S=2)",
+        xmin=0.0,
+        xmax=0.105,
+        ymin=73.4,
+        ymax=76.4,
+        xticks=[(0.0, "0.00"), (0.02, "0.02"), (0.04, "0.04"), (0.06, "0.06"), (0.08, "0.08"), (0.10, "0.10")],
+        yticks=[(73.5, "73.5%"), (74.5, "74.5%"), (75.5, "75.5%"), (76.2, "76.2%")],
+        xlabel="Continual AUC-KL (Lower Better)",
+        y_unit="T4 AvgTask (%)",
+        points=pts_q,
+    )
+    pts_l = [
+        (cl["nullspace_lora_fast"]["auc_kl_mean"], cl["nullspace_lora_fast"]["avg_task_mean"], "NullSpace-LoRA", BLUE, 10, -12, True),
+        (cl["lori_s"]["auc_kl_mean"], cl["lori_s"]["avg_task_mean"], "LoRI-S", "#64748B", 12, 4, False),
+        (cl["o_lora"]["auc_kl_mean"], cl["o_lora"]["avg_task_mean"], "O-LoRA", "#0284C7", 12, 18, False),
+        (cl["lora_null_fullrank"]["auc_kl_mean"], cl["lora_null_fullrank"]["avg_task_mean"], "LoRA-Null", TEAL, 10, 16, False),
+        (cl["lori_d"]["auc_kl_mean"], cl["lori_d"]["avg_task_mean"], "LoRI-D", VERMILION, -10, -10, False),
+        (cl["oplora"]["auc_kl_mean"], cl["oplora"]["avg_task_mean"], "OPLoRA", AMBER, 12, 6, False),
+    ]
+    _scatter_card_svg(
+        p,
+        572,
+        74,
+        524,
+        368,
+        "(b) Llama-3.1-8B 4-Task Continual (S=2)",
+        xmin=0.0,
+        xmax=0.102,
+        ymin=62.5,
+        ymax=74.8,
+        xticks=[(0.0, "0.00"), (0.02, "0.02"), (0.04, "0.04"), (0.06, "0.06"), (0.08, "0.08"), (0.10, "0.10")],
+        yticks=[(64.0, "64%"), (67.0, "67%"), (70.0, "70%"), (73.0, "73%")],
+        xlabel="Continual AUC-KL (Lower Better)",
+        y_unit="T4 AvgTask (%)",
+        points=pts_l,
+    )
+    p.append("</svg>\n")
+    return "\n".join(p)
+
+
+def build_v2_fig4_svg(d: dict[str, Any]) -> str:
+    w, h = 1120, 470
+    gl = d["grpo"]["Llama-3.1-8B"]
+    gq = d["grpo"]["Qwen2.5-7B"]
+    al = gl["arms"]
+    aq = gq["arms"]
+    p = _svg_open(
+        w,
+        h,
+        "Fig 4: Online Math GRPO Pareto Frontier (S=3, 30 Runs, Zero KL Penalty)",
+        f"NullSpace-LoRA ranks #1 in MATH-500 ({al['nullspace_lora_fast']['math500_mean']:.2f}% Llama / {aq['nullspace_lora_fast']['math500_mean']:.2f}% Qwen) and #1 in KL/||dW||^2 with beta_KL = 0.",
+    )
+    pts_l = [
+        (al["nullspace_lora_fast"]["kl_nm_mean"] * 1000, al["nullspace_lora_fast"]["math500_mean"], "NullSpace-LoRA", BLUE, 10, -10, True),
+        (al["lora_null_fullrank"]["kl_nm_mean"] * 1000, al["lora_null_fullrank"]["math500_mean"], "LoRA-Null", TEAL, 10, 16, False),
+        (al["kl_penalty"]["kl_nm_mean"] * 1000, al["kl_penalty"]["math500_mean"], "KL Penalty", PURPLE, 10, 6, False),
+        (al["oplora"]["kl_nm_mean"] * 1000, al["oplora"]["math500_mean"], "OPLoRA", AMBER, -10, 16, False),
+        (al["lori_d"]["kl_nm_mean"] * 1000, al["lori_d"]["math500_mean"], "LoRI-D", VERMILION, -10, -10, False),
+    ]
+    _scatter_card_svg(
+        p,
+        24,
+        74,
+        524,
+        368,
+        "(a) Llama-3.1-8B Online Math GRPO (S=3)",
+        xmin=0.0,
+        xmax=14.5,
+        ymin=46.5,
+        ymax=51.4,
+        xticks=[(0, "0"), (3, "3"), (6, "6"), (9, "9"), (12, "12")],
+        yticks=[(47.0, "47%"), (48.5, "48.5%"), (50.0, "50%"), (51.0, "51%")],
+        xlabel="Non-Math OOD KL (x1e-3, Lower Better)",
+        y_unit="MATH-500 (%)",
+        points=pts_l,
+        base_y=gl["base_math500"],
+        base_lbl=f"Base ({gl['base_math500']:.1f}%)",
+    )
+    pts_q = [
+        (aq["nullspace_lora_fast"]["kl_nm_mean"] * 1000, aq["nullspace_lora_fast"]["math500_mean"], "NullSpace-LoRA", BLUE, 10, -10, True),
+        (aq["lora_null_fullrank"]["kl_nm_mean"] * 1000, aq["lora_null_fullrank"]["math500_mean"], "LoRA-Null", TEAL, 10, 16, False),
+        (aq["kl_penalty"]["kl_nm_mean"] * 1000, aq["kl_penalty"]["math500_mean"], "KL Penalty", PURPLE, 10, 16, False),
+        (aq["oplora"]["kl_nm_mean"] * 1000, aq["oplora"]["math500_mean"], "OPLoRA", AMBER, -10, 16, False),
+        (aq["lori_d"]["kl_nm_mean"] * 1000, aq["lori_d"]["math500_mean"], "LoRI-D", VERMILION, -10, -10, False),
+    ]
+    _scatter_card_svg(
+        p,
+        572,
+        74,
+        524,
+        368,
+        "(b) Qwen2.5-7B Online Math GRPO (S=3)",
+        xmin=0.0,
+        xmax=15.5,
+        ymin=70.0,
+        ymax=73.8,
+        xticks=[(0, "0"), (3, "3"), (6, "6"), (9, "9"), (12, "12"), (15, "15")],
+        yticks=[(70.5, "70.5%"), (71.5, "71.5%"), (72.5, "72.5%"), (73.5, "73.5%")],
+        xlabel="Non-Math OOD KL (x1e-3, Lower Better)",
+        y_unit="MATH-500 (%)",
+        points=pts_q,
+        base_y=gq["base_math500"],
+        base_lbl=f"Base ({gq['base_math500']:.1f}%)",
+    )
+    p.append("</svg>\n")
+    return "\n".join(p)
+
+
+def build_v2_fig5_svg(d: dict[str, Any]) -> str:
+    w, h = 1120, 470
+    ds = d["kx_3b"]["stability_dsin"]
+    ns_d = float(ds["NullSpace P_z"])
+    ln_d = float(ds["LoRA-Null U_null"])
+    stab = ln_d / ns_d
+    p = _svg_open(
+        w,
+        h,
+        "Fig 5: Mechanistic Ablations 3A-3C (Qwen2.5-7B, s42)",
+        f"Monotonic max_block_frac control, {stab:.2f}x stabler subspace (C_64a vs C_64b), and column-wise FineWeb vs Wikipedia double dissociation.",
+    )
+    _svg_card(p, 24, 74, 344, 368, "(a) 3A: max_block_frac", y_unit="KL-256 (x1e-3)")
+    _svg_card(p, 384, 74, 344, 368, "(b) 3B: Anchor Docs k_x", y_unit="KL-256 (x1e-3)")
+    _svg_card(p, 744, 74, 352, 368, "(c) 3C: Domain & r=20", y_unit="KL (x1e-3)")
+
+    # Card A: 3A sweep
+    ax0, ay0, ax1, ay1 = 68.0, 134.0, 350.0, 382.0
+    for tick in (0, 20, 40, 60):
+        yy = ay1 - (tick / 70.0) * (ay1 - ay0)
+        p.append(f'  <line x1="{ax0:.1f}" y1="{yy:.1f}" x2="{ax1:.1f}" y2="{yy:.1f}" stroke="{GRID}" stroke-width="1"/>')
+        _svg_txt(p, ax0 - 8, yy + 4, f"{tick}", size=10.0, fill=MUTED, anchor="end")
+    p.append(f'  <line x1="{ax0:.1f}" y1="{ay1:.1f}" x2="{ax1:.1f}" y2="{ay1:.1f}" stroke="{INK}" stroke-width="1.2"/>')
+    sw = d["sweep_3a"]
+    pts_a = [(ax0 + (r["mbf"] / 0.75) * (ax1 - ax0 - 16) + 8, ay1 - (r["kl256"] * 1000.0 / 70.0) * (ay1 - ay0)) for r in sw]
+    p.append(f'  <polyline points="{" ".join(f"{x:.1f},{y:.1f}" for x, y in pts_a)}" fill="none" stroke="{BLUE}" stroke-width="2.5"/>')
+    for x, y in pts_a:
+        p.append(f'  <circle cx="{x:.1f}" cy="{y:.1f}" r="4.5" fill="{BLUE}" stroke="#FFFFFF" stroke-width="1.2"/>')
+    for tick in (0.0, 0.25, 0.50, 0.75):
+        xx = ax0 + (tick / 0.75) * (ax1 - ax0 - 16) + 8
+        _svg_txt(p, xx, ay1 + 20, f"{tick:.2f}", size=10.0, fill=MUTED, anchor="middle")
+    _svg_txt(p, pts_a[3][0], pts_a[3][1] - 24, "Default 0.375", size=10.5, weight="700", fill=BLUE, anchor="middle")
+
+    # Card B: 3B k_x
+    bx0, by0, bx1, by1 = 428.0, 148.0, 710.0, 382.0
+    for tick in (0, 5, 10, 15, 20):
+        yy = by1 - (tick / 21.0) * (by1 - by0)
+        p.append(f'  <line x1="{bx0:.1f}" y1="{yy:.1f}" x2="{bx1:.1f}" y2="{yy:.1f}" stroke="{GRID}" stroke-width="1"/>')
+        _svg_txt(p, bx0 - 8, yy + 4, f"{tick}", size=10.0, fill=MUTED, anchor="end")
+    p.append(f'  <line x1="{bx0:.1f}" y1="{by1:.1f}" x2="{bx1:.1f}" y2="{by1:.1f}" stroke="{INK}" stroke-width="1.2"/>')
+    p.append(f'  <line x1="434" y1="120" x2="456" y2="120" stroke="{BLUE}" stroke-width="2.5"/>')
+    _svg_txt(p, 462, 124, "NullSpace", size=10.5, fill=INK)
+    p.append(f'  <line x1="556" y1="120" x2="578" y2="120" stroke="{TEAL}" stroke-width="2.5" stroke-dasharray="5,3"/>')
+    _svg_txt(p, 584, 124, "LoRA-Null", size=10.5, fill=INK)
+    kxs = d["kx_3b"]["kx"]
+    bxs = [bx0 + 18.0 + i * 61.0 for i in range(len(kxs))]
+    for series, col, dash in ((d["kx_3b"]["ns_kl256"], BLUE, ""), (d["kx_3b"]["ln_kl256"], TEAL, "6,4")):
+        pts = " ".join(f"{x:.1f},{by1 - (v * 1000.0 / 21.0) * (by1 - by0):.1f}" for x, v in zip(bxs, series, strict=True))
+        da = f' stroke-dasharray="{dash}"' if dash else ""
+        p.append(f'  <polyline points="{pts}" fill="none" stroke="{col}" stroke-width="2.4"{da}/>')
+        for x, v in zip(bxs, series, strict=True):
+            yy = by1 - (v * 1000.0 / 21.0) * (by1 - by0)
+            p.append(f'  <circle cx="{x:.1f}" cy="{yy:.1f}" r="4.2" fill="{col}" stroke="#FFFFFF" stroke-width="1.1"/>')
+    for x, kv in zip(bxs, kxs, strict=True):
+        _svg_txt(p, x, by1 + 20, str(kv), size=10.0, fill=MUTED, anchor="middle")
+    p.append(f'  <rect x="506" y="342" width="198" height="34" rx="4" fill="#EFF6FF" stroke="{BLUE}" stroke-width="1"/>')
+    _svg_txt(p, 605, 355.5, f"{stab:.2f}x stabler (C_64a vs C_64b)", size=9.2, weight="700", fill=BLUE, anchor="middle")
+    _svg_txt(p, 605, 369.5, f"d_sin: {ns_d:.3f} vs {ln_d:.3f}", size=9.0, fill=INK, anchor="middle")
+
+    # Card C: 3C Domain Selectivity
+    cx0, cy0, cx1, cy1 = 790.0, 148.0, 1080.0, 382.0
+    for tick in (0, 5, 10, 15, 20):
+        yy = cy1 - (tick / 22.0) * (cy1 - cy0)
+        p.append(f'  <line x1="{cx0:.1f}" y1="{yy:.1f}" x2="{cx1:.1f}" y2="{yy:.1f}" stroke="{GRID}" stroke-width="1"/>')
+        _svg_txt(p, cx0 - 8, yy + 4, f"{tick}", size=10.0, fill=MUTED, anchor="end")
+    p.append(f'  <line x1="{cx0:.1f}" y1="{cy1:.1f}" x2="{cx1:.1f}" y2="{cy1:.1f}" stroke="{INK}" stroke-width="1.2"/>')
+    p.append(f'  <rect x="794" y="114" width="11" height="10" rx="2" fill="{BLUE}"/>')
+    _svg_txt(p, 810, 123, "FineWeb KL", size=10.5, fill=INK)
+    p.append(f'  <rect x="920" y="114" width="11" height="10" rx="2" fill="{AMBER}"/>')
+    _svg_txt(p, 936, 123, "Wiki KL", size=10.5, fill=INK)
+    lbls_c = ["FW", "Wiki", "Rand", "r=20", "P_rand"]
+    for i, (r, lb) in enumerate(zip(d["domain_3c"], lbls_c, strict=True)):
+        xc = cx0 + 28.0 + i * 58.0
+        fv_ms = r["fw_kl"] * 1000.0
+        wv_ms = r["wiki_kl"] * 1000.0
+        hf = (fv_ms / 22.0) * (cy1 - cy0)
+        hw = (wv_ms / 22.0) * (cy1 - cy0)
+        p.append(f'  <rect x="{xc - 19:.1f}" y="{cy1 - hf:.1f}" width="18" height="{hf:.1f}" rx="2" fill="{BLUE}"/>')
+        p.append(f'  <rect x="{xc + 1:.1f}" y="{cy1 - hw:.1f}" width="18" height="{hw:.1f}" rx="2" fill="{AMBER}"/>')
+        if i in (0, 1):
+            _svg_txt(p, xc - 10, cy1 - hf - 5, f"{fv_ms:.1f}", size=8.5, weight="600", fill=BLUE, anchor="middle")
+            _svg_txt(p, xc + 10, cy1 - hw - 5, f"{wv_ms:.1f}", size=8.5, weight="600", fill=AMBER, anchor="middle")
+        _svg_txt(p, xc, cy1 + 20, lb, size=10.0, weight="600", fill=INK, anchor="middle")
+    p.append("</svg>\n")
+    return "\n".join(p)
+
+
+def build_v2_fig6_svg(d: dict[str, Any]) -> str:
+    w, h = 1120, 470
+    pw = d["pure_wd_3d"]
+    nv05 = float(pw["wd_0.05_no_baseline_b"]["b0_perp_drift_rel"]) * 100.0
+    ln_reinit = d["arms_3e"][-1]["pii_f1"]
+    drop_abs = abs(ln_reinit - float(d["t1_shared_f1"]))
+    p = _svg_open(
+        w,
+        h,
+        "Fig 6: Structural Separation -- Pure-WD Invariance (3D) & Post-Hoc B0 != 0 Switch (3E)",
+        f"Delta pullback B0 + (B-B0)Pz eliminates {nv05:.1f}% B0 wipe under WD; single-adapter LoRA-Null reinit drops {drop_abs:.1f}pp PII F1.",
+    )
+    # Left Card: 3D Pure-WD
+    _svg_card(p, 24, 74, 460, 368, "(a) 3D: Pure-WD B0 Drift", y_unit="Rel. B0 Drift (%)")
+    ax0, ay0, ax1, ay1 = 76.0, 146.0, 462.0, 382.0
+    for tick in (0, 20, 40, 60, 80):
+        yy = ay1 - (tick / 80.0) * (ay1 - ay0)
+        p.append(f'  <line x1="{ax0:.1f}" y1="{yy:.1f}" x2="{ax1:.1f}" y2="{yy:.1f}" stroke="{GRID}" stroke-width="1"/>')
+        _svg_txt(p, ax0 - 8, yy + 4, f"{tick}%", size=10.0, fill=MUTED, anchor="end")
+    p.append(f'  <line x1="{ax0:.1f}" y1="{ay1:.1f}" x2="{ax1:.1f}" y2="{ay1:.1f}" stroke="{INK}" stroke-width="1.2"/>')
+    p.append(f'  <rect x="80" y="114" width="11" height="10" rx="2" fill="{VERMILION}"/>')
+    _svg_txt(p, 96, 123, "Naive B P_z", size=10.5, fill=INK)
+    p.append(f'  <rect x="210" y="114" width="11" height="10" rx="2" fill="{BLUE}"/>')
+    _svg_txt(p, 226, 123, "B0 + (B-B0) P_z", size=10.5, weight="600", fill=BLUE)
+    wds = [
+        ("wd=0", float(pw["wd_0.0_no_baseline_b"]["b0_perp_drift_rel"]) * 100.0, float(pw["wd_0.0_with_baseline_b"]["b0_perp_drift_rel"]) * 100.0),
+        ("wd=0.01", float(pw["wd_0.01_no_baseline_b"]["b0_perp_drift_rel"]) * 100.0, float(pw["wd_0.01_with_baseline_b"]["b0_perp_drift_rel"]) * 100.0),
+        ("wd=0.05", float(pw["wd_0.05_no_baseline_b"]["b0_perp_drift_rel"]) * 100.0, float(pw["wd_0.05_with_baseline_b"]["b0_perp_drift_rel"]) * 100.0),
+    ]
+    for i, (lbl, nv, wv) in enumerate(wds):
+        cx = ax0 + 68.0 + i * 124.0
+        hn = (nv / 80.0) * (ay1 - ay0)
+        p.append(f'  <rect x="{cx - 38:.1f}" y="{ay1 - hn:.1f}" width="36" height="{hn:.1f}" rx="2" fill="{VERMILION}"/>')
+        p.append(f'  <rect x="{cx + 2:.1f}" y="{ay1 - 3:.1f}" width="36" height="3" rx="1" fill="{BLUE}"/>')
+        _svg_txt(p, cx - 20, ay1 - hn - 8, f"{nv:.1f}%", size=10.0, weight="600", fill=VERMILION, anchor="middle")
+        _svg_txt(p, cx + 20, ay1 - 10, f"{wv:.1f}%", size=10.0, weight="700", fill=BLUE, anchor="middle")
+        _svg_txt(p, cx, ay1 + 20, lbl, size=10.5, weight="600", fill=INK, anchor="middle")
+
+    # Right Card: 3E B0 != 0 Switch
+    _svg_card(p, 504, 74, 592, 368, "(b) 3E: B0 != 0 Switch (Prop. 4)", y_unit="T1 PII F1 (%)")
+    bx0, by0, bx1, by1 = 556.0, 146.0, 1074.0, 382.0
+    ymin, ymax = 0.0, 100.0
+    for tick in (0, 20, 40, 60, 80, 100):
+        yy = by1 - ((tick - ymin) / (ymax - ymin)) * (by1 - by0)
+        p.append(f'  <line x1="{bx0:.1f}" y1="{yy:.1f}" x2="{bx1:.1f}" y2="{yy:.1f}" stroke="{GRID}" stroke-width="1"/>')
+        _svg_txt(p, bx0 - 8, yy + 4, f"{tick}%", size=10.0, fill=MUTED, anchor="end")
+    p.append(f'  <line x1="{bx0:.1f}" y1="{by1:.1f}" x2="{bx1:.1f}" y2="{by1:.1f}" stroke="{INK}" stroke-width="1.2"/>')
+    t1y = by1 - ((d["t1_shared_f1"] - ymin) / (ymax - ymin)) * (by1 - by0)
+    p.append(f'  <line x1="{bx0:.1f}" y1="{t1y:.1f}" x2="{bx1:.1f}" y2="{t1y:.1f}" stroke="{INK}" stroke-width="1.4" stroke-dasharray="6,4"/>')
+    _svg_txt(p, bx1 - 6, by0 - 16, f"Dashed: T1 Shared PII F1 ({d['t1_shared_f1']:.1f}%); LN T0* own T1: {d['ln_t0_own_f1']:.1f}%", size=10.5, weight="600", fill=INK, anchor="end")
+    cols = [BLUE, "#3B82F6", "#64748B", TEAL, VERMILION]
+    for i, (arm, col) in enumerate(zip(d["arms_3e"], cols, strict=True)):
+        cx = bx0 + 54.0 + i * 102.0
+        fv = arm["pii_f1"]
+        hb = ((fv - ymin) / (ymax - ymin)) * (by1 - by0)
+        p.append(f'  <rect x="{cx - 28:.1f}" y="{by1 - hb:.1f}" width="56" height="{hb:.1f}" rx="3" fill="{col}"/>')
+        if i in (0, 1, 2, 3):
+            _svg_txt(p, cx, by1 - hb + 20, f"{fv:.1f}%", size=10.5, weight="700", fill="#FFFFFF", anchor="middle")
+        else:
+            _svg_txt(p, cx, by1 - hb - 8, f"{fv:.1f}%", size=10.5, weight="700", fill=INK, anchor="middle")
+        _svg_txt(p, cx, by1 + 20, arm["short"], size=10.5, weight="600", fill=INK, anchor="middle")
+    p.append("</svg>\n")
+    return "\n".join(p)
+
+
+def build_all_v2_svgs(results_dir: Path) -> list[tuple[str, str]]:
+    data = load_all_v2_figure_data(results_dir)
+    return [
+        ("fig1_mechanism_arcsin.svg", build_v2_fig1_svg(data["fig1"])),
+        ("fig2_systems_frontier.svg", build_v2_fig2_svg(data["fig2"])),
+        ("fig3_sft_continual.svg", build_v2_fig3_svg(data["fig3"])),
+        ("fig4_online_rlvr_grpo.svg", build_v2_fig4_svg(data["fig4"])),
+        ("fig5_ablations_3a_3c.svg", build_v2_fig5_svg(data["fig5"])),
+        ("fig6_ablations_3d_3e.svg", build_v2_fig6_svg(data["fig6"])),
+    ]
+
+
 def main(argv: list[str] | None = None) -> int:
     repo_root = Path(__file__).resolve().parent.parent
-    ap = argparse.ArgumentParser(description="Generate or check all 4 deterministic NullSpace-LoRA SVGs (+ optional 2x PNG export)")
+    ap = argparse.ArgumentParser(description="Generate or check deterministic NullSpace-LoRA SVGs (+ optional 2x PNG export)")
     ap.add_argument("--results-dir", type=Path, default=repo_root / "results")
     ap.add_argument("--out", type=Path, default=repo_root / "assets" / "nullspace_lora_hero.svg")
     ap.add_argument("--sft-out", type=Path, default=repo_root / "assets" / "nullspace_lora_sft_pareto.svg")
     ap.add_argument("--baselines-out", type=Path, default=repo_root / "assets" / "nullspace_lora_baselines.svg")
     ap.add_argument("--continual-out", type=Path, default=repo_root / "assets" / "nullspace_lora_continual_4task.svg")
+    ap.add_argument("--v2", action="store_true", help="Also generate/check/export all 6 v2.0.0 dual SVGs (assets/fig1..fig6_*.svg)")
     mode = ap.add_mutually_exclusive_group()
-    mode.add_argument("--check", action="store_true", help="Exit 1 if any of the 4 generated SVGs do not match on disk byte-for-byte")
+    mode.add_argument("--check", action="store_true", help="Exit 1 if any generated SVG does not match on disk byte-for-byte")
     mode.add_argument("--export-png", type=Path, default=None, help="After writing SVGs, render 2x white-bg PNGs with stripped metadata into this dir")
     args = ap.parse_args(argv)
 
@@ -1155,10 +1746,17 @@ def main(argv: list[str] | None = None) -> int:
         _write_or_check(args.baselines_out, build_baselines_svg(args.results_dir).replace("\r\n", "\n"), check=args.check),
         _write_or_check(args.continual_out, build_continual_4task_svg(args.results_dir).replace("\r\n", "\n"), check=args.check),
     ]
+    svg_paths = [args.out, args.sft_out, args.baselines_out, args.continual_out]
+    if args.v2:
+        assets_dir = args.out.parent
+        for fname, rendered in build_all_v2_svgs(args.results_dir):
+            out_p = assets_dir / fname
+            rcs.append(_write_or_check(out_p, rendered.replace("\r\n", "\n"), check=args.check))
+            svg_paths.append(out_p)
     if any(r != 0 for r in rcs):
         return 1
     if args.export_png is not None:
-        export_svgs_to_png([args.out, args.sft_out, args.baselines_out, args.continual_out], args.export_png)
+        export_svgs_to_png(svg_paths, args.export_png)
     return 0
 
 

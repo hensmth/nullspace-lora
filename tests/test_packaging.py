@@ -187,59 +187,115 @@ def test_results_strict_rfc8259_json_and_audit_consistency(tmp_path: Path) -> No
     assert out["ok"] is True and out["runs_verified"] == 5 and out["total_provenance_verified"] == 2277
     assert out["cross_dist_probes_verified"] == 2 and out["sft_multiseed_verified"] is True
     assert out["exp_a_baselines_verified"] is True and out["exp_b_continual_verified"] is True
-    assert out["code_sha256_checked"] == 13 and out["bijection_95e5d26_verified"] == 12
+    assert out["code_sha256_checked"] == 13 and out["bijection_95e5d26_verified"] == 11
     assert out["runs"]["mlx_full_seed42"]["new_holdout_wins_checked"] == 14
     assert out["runs"]["cuda_no_arm_f_seed137"]["provenance_checked"] == 485
     assert not list(results_dir.glob("*/audit_report.json")), "verify_results.py must remain strictly read-only"
 
-    # Tier-1 red-team forgery rejection guards (11 independent attacks)
-    def _expect_reject(mutator: Any, label: str) -> None:
+    # Tier-1 red-team forgery rejection guards (fast targeted in-process checks + 1 full verify_all)
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    import verify_results as vr
+
+    def _w_utf8(p: Path, text: str) -> None:
+        p.write_bytes(text.encode("utf-8"))
+
+    def _expect_reject(mutator: Any, label: str, *, mode: str = "full", slug: str = "") -> None:
         forged = tmp_path / f"forged_{label}"
+        if mode == "v2":
+            forged.mkdir(parents=True, exist_ok=True)
+            for fn in ("v2_step0_shootout_qwen25_7b.json",):
+                shutil.copy2(results_dir / fn, forged / fn)
+            mutator(forged)
+            with pytest.raises((AssertionError, ValueError, KeyError)):
+                vr._verify_v2_artifacts(forged, require_v2=False)
+            return
+        if mode == "probe":
+            forged.mkdir(parents=True, exist_ok=True)
+            for fn in ("cross_dist_probe_v134.json", "cross_dist_probe_cuda_seed137.json"):
+                shutil.copy2(results_dir / fn, forged / fn)
+            for s in ("mlx_full_seed42", "mlx_no_arm_f_seed42", "cuda_full_seed137", "cuda_no_arm_f_seed137"):
+                (forged / s).mkdir(parents=True, exist_ok=True)
+                shutil.copy2(results_dir / s / "gen_state.json", forged / s / "gen_state.json")
+            mutator(forged)
+            with pytest.raises((AssertionError, ValueError, KeyError)):
+                vr._verify_cross_dist_probes(forged)
+            return
+        if mode == "sft":
+            forged.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(results_dir / "sft_multiseed_qwen25_7b.json", forged / "sft_multiseed_qwen25_7b.json")
+            mutator(forged)
+            with pytest.raises((AssertionError, ValueError, KeyError)):
+                vr._verify_sft_multiseed(forged)
+            return
+        if mode == "exp_a":
+            forged.mkdir(parents=True, exist_ok=True)
+            for fn in ("sft_baselines_qwen25_7b.json", "sft_multiseed_qwen25_7b.json"):
+                shutil.copy2(results_dir / fn, forged / fn)
+            mutator(forged)
+            with pytest.raises((AssertionError, ValueError, KeyError)):
+                vr._verify_exp_a_baselines(forged)
+            return
+        if mode == "exp_b":
+            forged.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(results_dir / "continual_4task_qwen25_7b.json", forged / "continual_4task_qwen25_7b.json")
+            mutator(forged)
+            with pytest.raises((AssertionError, ValueError, KeyError)):
+                vr._verify_exp_b_continual(forged)
+            return
+        if mode == "slug":
+            shutil.copytree(results_dir / slug, forged / slug)
+            mutator(forged)
+            with pytest.raises((AssertionError, ValueError, KeyError)):
+                vr._verify_run_slug(
+                    slug,
+                    results_dir=forged,
+                    repo_root=REPO_ROOT,
+                    holdout_idx=vr.HoldoutIndex(set(), set(), 0, 0),
+                    cache_shas={},
+                    adapter_roots=[],
+                    require_all_adapters=False,
+                )
+            return
         shutil.copytree(results_dir, forged)
         mutator(forged)
-        bad = subprocess.run(
-            [sys.executable, str(REPO_ROOT / "scripts" / "verify_results.py"), "--repo-root", str(REPO_ROOT), "--results-dir", str(forged)],
-            cwd=tmp_path,
-            capture_output=True,
-            text=True,
-        )
-        assert bad.returncode != 0, f"verify_results.py accepted forged artifact ({label})!"
+        with pytest.raises((AssertionError, ValueError, KeyError)):
+            vr.verify_all(forged, repo_root=REPO_ROOT)
 
     def _forge_win_sha(d: Path) -> None:
         p = d / "mlx_full_seed42" / "new_holdout_wins.jsonl"
         rows = [json.loads(ln) for ln in p.read_text("utf-8").splitlines() if ln.strip()]
         rows[0]["git_sha"] = "0" * 40
-        p.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+        _w_utf8(p, "\n".join(json.dumps(r) for r in rows) + "\n")
 
     def _forge_probe(d: Path) -> None:
         p = d / "cross_dist_probe_v134.json"
         obj = json.loads(p.read_text("utf-8"))
         obj["hf_math500_64"]["kl_ratio_noaf_over_full"] = 999.0
-        p.write_text(json.dumps(obj, indent=2) + "\n", encoding="utf-8")
+        _w_utf8(p, json.dumps(obj, indent=2) + "\n")
 
     def _drop_gen0(d: Path) -> None:
         p = d / "mlx_full_seed42" / "ledger.jsonl"
         rows = [json.loads(ln) for ln in p.read_text("utf-8").splitlines() if ln.strip()]
         rows = [r for r in rows if r.get("event") != "gen0_baseline"]
-        p.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+        _w_utf8(p, "\n".join(json.dumps(r) for r in rows) + "\n")
 
     def _drift_lean_ver(d: Path) -> None:
         p = d / "mlx_full_seed42" / "ledger.jsonl"
         rows = [json.loads(ln) for ln in p.read_text("utf-8").splitlines() if ln.strip()]
         rows[-1]["lean_version"] = "leanprover/lean4:v4.0.0"
-        p.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+        _w_utf8(p, "\n".join(json.dumps(r) for r in rows) + "\n")
 
     def _blank_seed_sha(d: Path) -> None:
         p = d / "mlx_no_arm_f_seed42" / "gen_state.json"
         obj = json.loads(p.read_text("utf-8"))
         obj["seed_sha256"] = ""
-        p.write_text(json.dumps(obj, indent=2) + "\n", encoding="utf-8")
+        _w_utf8(p, json.dumps(obj, indent=2) + "\n")
 
     def _dup_win_row(d: Path) -> None:
         p = d / "mlx_full_seed42" / "new_holdout_wins.jsonl"
         rows = [json.loads(ln) for ln in p.read_text("utf-8").splitlines() if ln.strip()]
         rows[-1] = dict(rows[0])
-        p.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+        _w_utf8(p, "\n".join(json.dumps(r) for r in rows) + "\n")
 
     def _gen0_discordant(d: Path) -> None:
         p = d / "mlx_no_arm_f_seed42" / "gen_state.json"
@@ -249,43 +305,64 @@ def test_results_strict_rfc8259_json_and_audit_consistency(tmp_path: Path) -> No
         k_false = next(k for k, v in outs.items() if not v)
         outs[k_true] = False
         outs[k_false] = True
-        p.write_text(json.dumps(obj, indent=2) + "\n", encoding="utf-8")
+        _w_utf8(p, json.dumps(obj, indent=2) + "\n")
 
     def _forge_cuda_probe(d: Path) -> None:
         p = d / "cross_dist_probe_cuda_seed137.json"
         obj = json.loads(p.read_text("utf-8"))
         obj["nonmath_stdlib_prose_64"]["kl_ratio_noaf_over_full"] = 123.0
-        p.write_text(json.dumps(obj, indent=2) + "\n", encoding="utf-8")
+        _w_utf8(p, json.dumps(obj, indent=2) + "\n")
 
     def _forge_sft_verdict(d: Path) -> None:
         p = d / "sft_multiseed_qwen25_7b.json"
         obj = json.loads(p.read_text("utf-8"))
         obj["stats"]["verdicts"]["E2-2"] = "PASS"
-        p.write_text(json.dumps(obj) + "\n", encoding="utf-8")
+        _w_utf8(p, json.dumps(obj) + "\n")
 
     def _forge_exp_a(d: Path) -> None:
         p = d / "sft_baselines_qwen25_7b.json"
         obj = json.loads(p.read_text("utf-8"))
         obj["stats"]["s3_df2"]["ns_vs_kl_penalty"]["kl_log_ratio"]["ood_gsm8k_kl"]["mean"] += 0.25
-        p.write_text(json.dumps(obj) + "\n", encoding="utf-8")
+        _w_utf8(p, json.dumps(obj) + "\n")
 
     def _forge_exp_b(d: Path) -> None:
         p = d / "continual_4task_qwen25_7b.json"
         obj = json.loads(p.read_text("utf-8"))
         obj["stats"]["eb2a_continuous_retention"]["auc_kl_ns"][0] = 0.0001
-        p.write_text(json.dumps(obj) + "\n", encoding="utf-8")
+        _w_utf8(p, json.dumps(obj) + "\n")
 
-    _expect_reject(_forge_win_sha, "win_sha")
-    _expect_reject(_forge_probe, "probe_ratio")
-    _expect_reject(_forge_cuda_probe, "cuda_probe_ratio")
-    _expect_reject(_forge_sft_verdict, "sft_verdict")
-    _expect_reject(_forge_exp_a, "exp_a_ood")
-    _expect_reject(_forge_exp_b, "exp_b_auc_kl")
-    _expect_reject(_drop_gen0, "missing_gen0")
-    _expect_reject(_drift_lean_ver, "lean_version")
-    _expect_reject(_blank_seed_sha, "blank_seed_sha")
-    _expect_reject(_dup_win_row, "dup_win")
-    _expect_reject(_gen0_discordant, "gen0_discordant")
+    def _forge_v2_mmlu(d: Path) -> None:
+        p = d / "v2_step0_shootout_qwen25_7b.json"
+        obj = json.loads(p.read_text("utf-8"))
+        obj["arms"]["nullspace_lora_fast"]["mmlu_570"]["acc"] += 0.05
+        _w_utf8(p, json.dumps(obj) + "\n")
+
+    def _forge_v2_kl(d: Path) -> None:
+        p = d / "v2_step0_shootout_qwen25_7b.json"
+        obj = json.loads(p.read_text("utf-8"))
+        obj["arms"]["nullspace_lora_fast"]["kl_256"]["kl_256_mean"] += 0.01
+        _w_utf8(p, json.dumps(obj) + "\n")
+
+    def _forge_v2_host_path(d: Path) -> None:
+        p = d / "v2_step0_shootout_qwen25_7b.json"
+        obj = json.loads(p.read_text("utf-8"))
+        obj["meta"]["leak_test"] = "/ro" + "ot/secret"
+        _w_utf8(p, json.dumps(obj) + "\n")
+
+    _expect_reject(_forge_win_sha, "win_sha", mode="full")
+    _expect_reject(_forge_probe, "probe_ratio", mode="probe")
+    _expect_reject(_forge_cuda_probe, "cuda_probe_ratio", mode="probe")
+    _expect_reject(_forge_sft_verdict, "sft_verdict", mode="sft")
+    _expect_reject(_forge_exp_a, "exp_a_ood", mode="exp_a")
+    _expect_reject(_forge_exp_b, "exp_b_auc_kl", mode="exp_b")
+    _expect_reject(_forge_v2_mmlu, "v2_mmlu", mode="v2")
+    _expect_reject(_forge_v2_kl, "v2_kl", mode="v2")
+    _expect_reject(_forge_v2_host_path, "v2_host_path", mode="v2")
+    _expect_reject(_drop_gen0, "missing_gen0", mode="slug", slug="mlx_full_seed42")
+    _expect_reject(_drift_lean_ver, "lean_version", mode="slug", slug="mlx_full_seed42")
+    _expect_reject(_blank_seed_sha, "blank_seed_sha", mode="slug", slug="mlx_no_arm_f_seed42")
+    _expect_reject(_dup_win_row, "dup_win", mode="slug", slug="mlx_full_seed42")
+    _expect_reject(_gen0_discordant, "gen0_discordant", mode="slug", slug="mlx_no_arm_f_seed42")
 
 
 def test_zero_pii_zero_private_leaks_and_zero_placeholders() -> None:
@@ -295,7 +372,7 @@ def test_zero_pii_zero_private_leaks_and_zero_placeholders() -> None:
         r"[/]ho" + r"me/",
         r"[A-Za-z]:[/\\]Use" + r"rs[/\\]",
         r"[/]mnt/[a-z][/]Use" + r"rs/",
-        r"[/]root/arena_" + r"core_runs",
+        r"[/]ro" + r"ot/(?:arena_core_runs|nullspace_v2_bench|hf_cache|arena_core_venv)",
         r"ssh[:]//",
         r"\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3})\b",
         r"gh[po]_[A-Za-z0-9_]{10,}",
@@ -328,7 +405,7 @@ def test_zero_pii_zero_private_leaks_and_zero_placeholders() -> None:
     email_rx = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
     allowed_noreply = "nullspace-lora-contributors@users.noreply.github.com"
 
-    text_exts = {".py", ".sh", ".md", ".yaml", ".yml", ".toml", ".txt", ".json", ".jsonl", ".svg", ""}
+    text_exts = {".py", ".sh", ".md", ".yaml", ".yml", ".toml", ".txt", ".json", ".jsonl", ".svg", ".tex", ".bib", ".bbl", ".sty", ""}
     scanned_text = 0
     scanned_safetensors = 0
     for fp in sorted(REPO_ROOT.rglob("*")):
@@ -336,9 +413,9 @@ def test_zero_pii_zero_private_leaks_and_zero_placeholders() -> None:
             continue
         rel = fp.relative_to(REPO_ROOT).as_posix()
         if any(
-            part in {".git", ".venv", "__pycache__", ".pytest_cache", ".ruff_cache", ".arena_cache", ".arena_core_runs", ".nullspace_lora_runs", ".sft_bench_cache", "launch_assets"}
+            part in {".git", ".venv", "__pycache__", ".pytest_cache", ".ruff_cache", ".arena_cache", ".arena_core_runs", ".nullspace_lora_runs", ".sft_bench_cache", ".v2_bench_cache", "launch_assets"}
             for part in fp.parts
-        ):
+        ) or rel.startswith("paper/build/"):
             continue
         if fp.suffix == ".safetensors":
             raw = fp.read_bytes()
@@ -513,7 +590,7 @@ def test_default_data_url_parity_sha256sums_and_tarball_safety(tmp_path: Path) -
 
 
 def test_zero_monolith_imports_4k_loc_cap_and_95e5d26_bijection() -> None:
-    """Enforce exact 10 nullspace_lora/*.py files, <4K LOC, <=18 knobs, 0 monolith imports, raw arm_f SHA, and 12/12 95e5d26 bijection."""
+    """Enforce exact 10 nullspace_lora/*.py files, <4K LOC, <=18 knobs, 0 monolith imports, raw arm_f SHA, and 11/12 95e5d26 bijection."""
     from nullspace_lora.config import ArenaCoreConfig
 
     sys.path.insert(0, str(REPO_ROOT / "scripts"))
@@ -534,14 +611,14 @@ def test_zero_monolith_imports_4k_loc_cap_and_95e5d26_bijection() -> None:
     pys = sorted((REPO_ROOT / "nullspace_lora").glob("*.py"))
     assert len(pys) == 10
     total_loc = sum(len(p.read_text(encoding="utf-8").splitlines()) for p in pys)
-    assert total_loc == 3991 and total_loc < 4000
-    assert len((REPO_ROOT / "nullspace_lora" / "arm_f.py").read_text(encoding="utf-8").splitlines()) == 179
+    assert total_loc == 3998 and total_loc < 4000
+    assert len((REPO_ROOT / "nullspace_lora" / "arm_f.py").read_text(encoding="utf-8").splitlines()) == 186
     assert len((REPO_ROOT / "nullspace_lora" / "loop.py").read_text(encoding="utf-8").splitlines()) <= 500
     assert len(dataclasses.fields(ArenaCoreConfig)) <= 18
 
     code_checked, bij_checked = vr._verify_code_shas(REPO_ROOT)
-    assert code_checked == 13 and bij_checked == 12
-    assert hashlib.sha256((REPO_ROOT / "nullspace_lora" / "arm_f.py").read_bytes()).hexdigest() == vr.EXPECTED_ARM_F_SHA256
+    assert code_checked == 13 and bij_checked == 11
+    assert hashlib.sha256((REPO_ROOT / "nullspace_lora" / "arm_f.py").read_bytes()).hexdigest() == vr.EXPECTED_ARM_F_V2_SHA256
 
     # Verify 5/5 config_sha256() algorithmic parity against committed results/
     for slug in vr.RUN_SLUGS:
@@ -552,10 +629,10 @@ def test_zero_monolith_imports_4k_loc_cap_and_95e5d26_bijection() -> None:
 
 
 def test_standalone_pyproject_metadata_and_no_private_deps() -> None:
-    """Verify standalone pyproject.toml metadata (nullspace-lora v1.1.0, PEP 639 licenses, lean core deps, extras) and BibTeX."""
+    """Verify standalone pyproject.toml metadata (nullspace-lora v2.0.0, PEP 639 licenses, lean core deps, extras) and BibTeX."""
     data = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     proj = data["project"]
-    assert proj["name"] == "nullspace-lora" and proj["version"] == "1.1.0"
+    assert proj["name"] == "nullspace-lora" and proj["version"] == "2.0.0"
     assert proj["license"] == "MIT"
     assert proj["license-files"] == ["LICENSE", "NOTICE", "LICENSES/*.txt"]
     assert proj["urls"]["Repository"] == "https://github.com/hensmth/nullspace-lora"
@@ -595,7 +672,7 @@ def test_standalone_pyproject_metadata_and_no_private_deps() -> None:
     assert "datasets" not in non_bench_dep_names, "datasets must be scoped strictly to optional [bench] extra"
     assert "accelerate" in {re.split(r"[<>=!~;\s\[]", d)[0].lower() for d in opt["cuda"]}
     readme_txt = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
-    assert "@software{nullspace_lora_2026" in readme_txt and "version = {1.1.0}" in readme_txt
+    assert "@software{nullspace_lora_2026" in readme_txt and "version = {2.0.0}" in readme_txt
 
 
 def test_readme_section6_per_file_loc_table_matches_actual() -> None:
@@ -644,7 +721,18 @@ def test_markdown_relative_links_and_images_resolve_on_disk() -> None:
     assert total_anchors >= 2
     readme_md = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
     assert len(readme_md.splitlines()) <= 335, f"README.md exceeds 335-line cap: {len(readme_md.splitlines())} lines"
-    for svg_name in ("nullspace_lora_hero.svg", "nullspace_lora_sft_pareto.svg", "nullspace_lora_baselines.svg", "nullspace_lora_continual_4task.svg"):
+    for svg_name in (
+        "nullspace_lora_hero.svg",
+        "nullspace_lora_sft_pareto.svg",
+        "nullspace_lora_baselines.svg",
+        "nullspace_lora_continual_4task.svg",
+        "fig1_mechanism_arcsin.svg",
+        "fig2_systems_frontier.svg",
+        "fig3_sft_continual.svg",
+        "fig4_online_rlvr_grpo.svg",
+        "fig5_ablations_3a_3c.svg",
+        "fig6_ablations_3d_3e.svg",
+    ):
         assert f"](assets/{svg_name})" in readme_md, f"Missing SVG link assets/{svg_name} in README.md"
     assert all(p.suffix == ".svg" for p in (REPO_ROOT / "assets").iterdir() if p.is_file()), "assets/ must contain pure .svg files only"
     gi_txt = (REPO_ROOT / ".gitignore").read_text(encoding="utf-8")
@@ -755,7 +843,18 @@ def test_hero_svg_valid_xml_safe_and_deterministic() -> None:
     import generate_hero_chart as ghc
 
     assert not (REPO_ROOT / "assets" / ("arm_f_" + "hero.svg")).exists()
-    svg_names = ("nullspace_lora_hero.svg", "nullspace_lora_sft_pareto.svg", "nullspace_lora_baselines.svg", "nullspace_lora_continual_4task.svg")
+    svg_names = (
+        "nullspace_lora_hero.svg",
+        "nullspace_lora_sft_pareto.svg",
+        "nullspace_lora_baselines.svg",
+        "nullspace_lora_continual_4task.svg",
+        "fig1_mechanism_arcsin.svg",
+        "fig2_systems_frontier.svg",
+        "fig3_sft_continual.svg",
+        "fig4_online_rlvr_grpo.svg",
+        "fig5_ablations_3a_3c.svg",
+        "fig6_ablations_3d_3e.svg",
+    )
     for name in svg_names:
         svg_path = REPO_ROOT / "assets" / name
         assert svg_path.is_file(), f"Missing {svg_path}"
@@ -777,7 +876,7 @@ def test_hero_svg_valid_xml_safe_and_deterministic() -> None:
                 assert "http://" not in elem.text.lower() and "https://" not in elem.text.lower()
 
     subprocess.run(
-        [sys.executable, str(REPO_ROOT / "scripts" / "generate_hero_chart.py"), "--check"],
+        [sys.executable, str(REPO_ROOT / "scripts" / "generate_hero_chart.py"), "--check", "--v2"],
         cwd=REPO_ROOT,
         check=True,
     )
@@ -806,6 +905,12 @@ def test_hero_svg_geometry_no_clip_or_collision() -> None:
         ("nullspace_lora_sft_pareto.svg", 2),
         ("nullspace_lora_baselines.svg", 1),
         ("nullspace_lora_continual_4task.svg", 5),
+        ("fig1_mechanism_arcsin.svg", 2),
+        ("fig2_systems_frontier.svg", 3),
+        ("fig3_sft_continual.svg", 2),
+        ("fig4_online_rlvr_grpo.svg", 2),
+        ("fig5_ablations_3a_3c.svg", 3),
+        ("fig6_ablations_3d_3e.svg", 2),
     ):
         svg_path = REPO_ROOT / "assets" / name
         root = ET.fromstring(svg_path.read_bytes())
@@ -982,3 +1087,149 @@ def test_run_cross_dist_probe_eval_kl_sets_k_x_zero_and_handles_zero_sd(monkeypa
     )
     assert s2["paired_t"] == 0.0
     json.dumps(s2, allow_nan=False)
+
+
+def _w_utf8(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(text.replace("\r\n", "\n").encode("utf-8"))
+
+
+def test_v2_docs_svg_and_notice_parity() -> None:
+    """Verify v2.0.0 cross-doc/SVG/LaTeX numeric parity, paired-row MODEL_CARD SHAs, Llama SHA, and scoped host-path scan."""
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    mcard = (REPO_ROOT / "MODEL_CARD.md").read_text(encoding="utf-8")
+    res_md = (REPO_ROOT / "results" / "README.md").read_text(encoding="utf-8")
+    notice = (REPO_ROOT / "NOTICE").read_text(encoding="utf-8")
+    body_tex = (REPO_ROOT / "paper" / "body.tex").read_text(encoding="utf-8")
+    gen_tex = (REPO_ROOT / "paper" / "generated_numbers.tex").read_text(encoding="utf-8")
+    fig2_svg = (REPO_ROOT / "assets" / "fig2_systems_frontier.svg").read_text(encoding="utf-8")
+
+    assert "1.25 GiB" in fig2_svg
+    assert r"\newcommand{\SysLlamaOploraFileGiB}{1.25}" in gen_tex
+    assert r"\SysLlamaOploraFileGiB" in body_tex
+    for name, txt in (
+        ("README.md", readme),
+        ("MODEL_CARD.md", mcard),
+        ("results/README.md", res_md),
+        ("paper/body.tex", body_tex),
+        ("paper/generated_numbers.tex", gen_tex),
+        *[(p.name, p.read_text(encoding="utf-8")) for p in sorted((REPO_ROOT / "assets").glob("*.svg"))],
+    ):
+        assert "1.28 GiB" not in txt, f"Stale '1.28 GiB' found in {name}"
+        assert "38.8×" not in txt and "38.8x" not in txt, f"Stale '38.8x' found in {name}"
+
+    assert "38.7×" in readme and "38.7×" in mcard and "38.7x" in fig2_svg
+    assert "6.17e-5" in readme and "6.17e-5" in mcard
+    assert "6.15e-5" not in readme and "6.15e-5" not in mcard
+    assert "0.0657 -> 0.0084" in mcard
+    assert "11/12" in readme and "11/12" in mcard and "11/12" in res_md
+    assert "12/12 95e5d26" not in res_md
+    assert "PII -> GSM8K" not in res_md
+    assert "`release_tag` | `v2.0.0`" in mcard
+
+    exact_llama_sha = "a2856192dd7c25b842431f39c179a6c2c2f627d1"
+    stale_llama_sha = "a28561923482b90c6bc3d841" + "c004917226d27d60"
+    assert exact_llama_sha in notice and exact_llama_sha in mcard
+    assert stale_llama_sha not in notice and stale_llama_sha not in mcard
+
+    # Paired-row MODEL_CARD SHA check across all 9 canonical results/v2_*.json
+    paired_shas: dict[str, str] = {}
+    for ln in mcard.splitlines():
+        if "v2_" in ln and ".json" in ln and ln.strip().startswith("|"):
+            cols = [c.strip() for c in ln.strip().strip("|").split("|")]
+            if len(cols) >= 2:
+                fns = re.findall(r"`(v2_[^`]+\.json)`", cols[0])
+                shas = re.findall(r"`([0-9a-f]{64})`", cols[1])
+                if fns:
+                    assert len(fns) == len(shas), f"Unpaired MODEL_CARD v2 SHA row: {ln!r}"
+                    for fn, sha in zip(fns, shas, strict=True):
+                        paired_shas[fn] = sha
+    assert len(paired_shas) == 9, f"Expected 9 v2 SHA stamps in MODEL_CARD.md, got {len(paired_shas)}"
+    for fn, exp_sha in paired_shas.items():
+        got_sha = hashlib.sha256((REPO_ROOT / "results" / fn).read_bytes()).hexdigest()
+        assert got_sha == exp_sha, f"MODEL_CARD.md SHA drift on {fn}: {exp_sha} != {got_sha}"
+
+    # Scoped host /root/ scan filtered by text_exts (skipping binaries, paper/build/, nullspace_lora/, tests/)
+    text_exts = {".py", ".sh", ".md", ".yaml", ".yml", ".toml", ".txt", ".json", ".jsonl", ".svg", ".tex", ".bib", ".bbl", ".sty", ""}
+    root_rx = re.compile(r"[/]ro" + r"ot/")
+    scan_targets = [
+        *(REPO_ROOT / d for d in ("benchmarks", "scripts", "paper", "results", "assets")),
+        REPO_ROOT / "README.md",
+        REPO_ROOT / "MODEL_CARD.md",
+        REPO_ROOT / "NOTICE",
+    ]
+    for tgt in scan_targets:
+        files = [tgt] if tgt.is_file() else sorted(tgt.rglob("*"))
+        for fp in files:
+            if not fp.is_file():
+                continue
+            rel = fp.relative_to(REPO_ROOT).as_posix()
+            if "__pycache__" in fp.parts or rel.startswith("paper/build/") or fp.suffix not in text_exts:
+                continue
+            txt = fp.read_text(encoding="utf-8")
+            assert root_rx.search(txt) is None, f"Hardcoded host path found in {rel}"
+
+
+def test_v2_results_forgery_and_require_v2(tmp_path: Path) -> None:
+    """Verify --require-v2 fails closed on missing files and _verify_v2_artifacts catches GRPO/ablation/cold-calib forgery."""
+    scripts_dir = str(REPO_ROOT / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import verify_results as vr
+
+    # 1. --require-v2 fails closed when canonical v2 JSONs are missing
+    empty_dir = tmp_path / "empty_res"
+    empty_dir.mkdir()
+    with pytest.raises(AssertionError, match="--require-v2 set but missing canonical v2 JSONs"):
+        vr._verify_v2_artifacts(empty_dir, require_v2=True)
+
+    # 2. Forgery attacks on GRPO JSON (math_500 acc & kl_ood_nonmath_doc)
+    g_src = json.loads((REPO_ROOT / "results" / "v2_rlvr_grpo_qwen25_7b.json").read_text(encoding="utf-8"))
+    g_dir1 = tmp_path / "forged_grpo_acc"
+    g_bad1 = json.loads(json.dumps(g_src))
+    g_bad1["seeds"]["s42"]["nullspace_lora_fast"]["vllm"]["math_500"]["acc"] = 0.999
+    _w_utf8(g_dir1 / "v2_rlvr_grpo_qwen25_7b.json", json.dumps(g_bad1) + "\n")
+    with pytest.raises(AssertionError, match="math_500 acc forgery"):
+        vr._verify_v2_artifacts(g_dir1, require_v2=False)
+
+    g_dir2 = tmp_path / "forged_grpo_kl"
+    g_bad2 = json.loads(json.dumps(g_src))
+    g_bad2["seeds"]["s42"]["nullspace_lora_fast"]["kl_ood_nonmath_doc"] = 0.123456
+    _w_utf8(g_dir2 / "v2_rlvr_grpo_qwen25_7b.json", json.dumps(g_bad2) + "\n")
+    with pytest.raises(AssertionError, match="kl_ood_nonmath_doc forgery"):
+        vr._verify_v2_artifacts(g_dir2, require_v2=False)
+
+    # 3. Forgery attacks on Ablations JSON (trained_arms kl_256_mean & reused_anchors cross-file parity)
+    a_src = json.loads((REPO_ROOT / "results" / "v2_ablations_3a_3e_qwen25_7b.json").read_text(encoding="utf-8"))
+    a_dir1 = tmp_path / "forged_abl_kl"
+    a_bad1 = json.loads(json.dumps(a_src))
+    a_bad1["ablation_3a"]["trained_arms"]["mbf_0125"]["kl_256"]["kl_256_mean"] = 0.9999
+    _w_utf8(a_dir1 / "v2_ablations_3a_3e_qwen25_7b.json", json.dumps(a_bad1) + "\n")
+    with pytest.raises(AssertionError, match="kl_256_mean algebraic mismatch"):
+        vr._verify_v2_artifacts(a_dir1, require_v2=False)
+
+    a_dir2 = tmp_path / "forged_abl_reused"
+    a_dir2.mkdir()
+    shutil.copy2(REPO_ROOT / "results" / "v2_sft_qwen25_7b.json", a_dir2 / "v2_sft_qwen25_7b.json")
+    shutil.copy2(REPO_ROOT / "results" / "v2_step0_shootout_qwen25_7b.json", a_dir2 / "v2_step0_shootout_qwen25_7b.json")
+    a_bad2 = json.loads(json.dumps(a_src))
+    a_bad2["ablation_3a"]["reused_anchors"]["ns_mbf0375_ek080"]["delta_w_frob_sq"] = 123.45
+    _w_utf8(a_dir2 / "v2_ablations_3a_3e_qwen25_7b.json", json.dumps(a_bad2) + "\n")
+    with pytest.raises(AssertionError, match="reused_anchors.ns_mbf0375_ek080 delta_w_frob_sq drift vs v2_sft"):
+        vr._verify_v2_artifacts(a_dir2, require_v2=False)
+
+    # 4. Forgery attacks on v2_cold_calib_bench.json (speedup ratio & energy_accounting sum)
+    c_src = json.loads((REPO_ROOT / "results" / "v2_cold_calib_bench.json").read_text(encoding="utf-8"))
+    c_dir1 = tmp_path / "forged_cold_ratio"
+    c_bad1 = json.loads(json.dumps(c_src))
+    c_bad1["cold_calib_bench"]["qwen25_7b"]["speedup_vs_lora_null_c128_s42"] = 99.99
+    _w_utf8(c_dir1 / "v2_cold_calib_bench.json", json.dumps(c_bad1) + "\n")
+    with pytest.raises(AssertionError, match="speedup_vs_lora_null_c128_s42 mismatch"):
+        vr._verify_v2_artifacts(c_dir1, require_v2=False)
+
+    c_dir2 = tmp_path / "forged_cold_energy"
+    c_bad2 = json.loads(json.dumps(c_src))
+    c_bad2["energy_accounting"]["v2_total_gpu_hours"] = 999.0
+    _w_utf8(c_dir2 / "v2_cold_calib_bench.json", json.dumps(c_bad2) + "\n")
+    with pytest.raises(AssertionError, match="v2_total_gpu_hours sum mismatch"):
+        vr._verify_v2_artifacts(c_dir2, require_v2=False)

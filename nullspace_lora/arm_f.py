@@ -80,9 +80,19 @@ def _iter_lora_modules(model: nn.Module) -> list[tuple[str, nn.Module, nn.Module
         elif isinstance(la, nn.Module) and isinstance(lb, nn.Module) and hasattr(la, "weight") and hasattr(lb, "weight"):
             found.append((mod_name, la, lb))
     return found
+def _to_fp32(t: torch.Tensor, dev: torch.device) -> torch.Tensor:
+    return t if (t.device == dev and t.dtype == torch.float32) else t.to(device=dev, dtype=torch.float32)
+def _batched_ratio(pairs: list[tuple[torch.Tensor, torch.Tensor]]) -> float:
+    if not pairs:
+        return 1.0
+    d0 = pairs[0][0].device
+    p_v, d_v = torch.stack([torch.stack([a.to(d0) if a.device != d0 else a for a, _ in pairs]), torch.stack([b.to(d0) if b.device != d0 else b for _, b in pairs])]).tolist()
+    return round(sum(rs) / len(rs), 4) if (rs := [a / b for a, b in zip(p_v, d_v, strict=True) if b > 1e-12]) else 1.0
 def _resolve_b_key(mod_name: str, snap: Mapping[str, torch.Tensor] | None) -> str | None:
-    p = f"{mod_name}." if mod_name else ""
-    return None if snap is None else next((c for c in (f"{p}lora_B.default.weight", f"{p}lora_B.weight") if c in snap), None)
+    if snap is None:
+        return None
+    nk = normalize_lora_module_key(mod_name)
+    return next((c for c in (*(f"{f'{b}.' if b else ''}{s}" for b in (mod_name, nk) for s in ("lora_B.default.weight", "lora_B.weight")), mod_name, nk) if c in snap), None)
 def compute_col_norm_nullspace_projector(gram_z: torch.Tensor, *, energy_keep: float = 0.80, ridge: float = 1e-4, min_null_dims: int = 8, max_block_frac: float = 0.375) -> tuple[torch.Tensor, dict[str, float]]:
     """Exact `col_norm_v1` `[r, r]` projector `P_z` with `max_block_frac=0.375` and `D^{1/2}` QR pullback."""
     g = 0.5 * ((g0 := gram_z.to(dtype=torch.float64)) + g0.T)
@@ -90,15 +100,14 @@ def compute_col_norm_nullspace_projector(gram_z: torch.Tensor, *, energy_keep: f
     inv_sqrt = torch.rsqrt(diag)
     eigvals, eigvecs = torch.linalg.eigh(0.5 * ((c0 := (inv_sqrt[:, None] * g) * inv_sqrt[None, :]) + c0.T))
     eigvals, eigvecs = eigvals.flip(0).clamp(min=0.0), eigvecs.flip(1)
-    if (total := float(eigvals.sum().item())) <= 1e-12 or r <= 1:
+    k_cap = min(r - 1, int(math.floor(float(max_block_frac) * r)), r - max(1, int(min_null_dims)))
+    if (total := float(eigvals.sum().item())) <= 1e-12 or k_cap <= 0:
         return torch.eye(r, dtype=torch.float32), {"rank": float(r), "blocked_dims": 0.0, "null_dims": float(r), "retained_frac": 1.0, "max_block_frac": float(max_block_frac)}
     k_raw = int((torch.cumsum(eigvals, dim=0) / total < float(energy_keep)).sum().item()) + 1
-    k_cap = min(r - 1, max(1, int(math.floor(float(max_block_frac) * r))), max(1, r - max(1, int(min_null_dims))))
     k_block = max(1, min(k_cap, k_raw))
     q_k, _ = torch.linalg.qr(torch.sqrt(diag)[:, None] * eigvecs[:, :k_block], mode="reduced")
     p_z = 0.5 * ((p0 := torch.eye(r, dtype=torch.float64) - (q_k @ q_k.T)) + p0.T)
     return p_z.to(dtype=torch.float32), {"rank": float(r), "blocked_dims": float(k_block), "null_dims": float(r - k_block), "retained_frac": float((r - k_block) / float(r)), "max_block_frac": float(max_block_frac)}
-
 @torch.no_grad()
 def calibrate_arm_f_projectors(model: nn.Module, tokenizer: Any, anchor_texts: Sequence[str], *, k_x: int = 64, max_seq_len: int = 512, energy_keep: float = 0.80, ridge: float = 1e-4, min_null_dims: int = 8, max_block_frac: float = 0.375, cache_path: Path | None = None) -> tuple[dict[str, torch.Tensor], dict[str, Any]]:
     """Collect `Z^T Z` over pure-NL non-Lean anchors (`k_x`) and build `< 1 MB` `P_z` projectors."""
@@ -138,42 +147,40 @@ def calibrate_arm_f_projectors(model: nn.Module, tokenizer: Any, anchor_texts: S
         cache_path.parent.mkdir(parents=True, exist_ok=True)
         save_file(projectors, str(cache_path), metadata={"a0_sha256": a0_sha256})
     return projectors, {"loaded_from_cache": False, "num_modules": len(projectors), "anchors_used": len(samples), "mean_null_frac": round(sum(retained_vals) / max(1, len(retained_vals)), 4), "a0_sha256": a0_sha256}
-
 @torch.no_grad()
-def project_lora_b_grads(model: nn.Module, projectors: Mapping[str, torch.Tensor]) -> float:
+def project_lora_b_grads(model: nn.Module, projectors: Mapping[str, torch.Tensor], *, return_ratio: bool = True) -> float:
     """Project `lora_B.weight.grad` onto `P_z` BEFORE `clip_grad_norm_` & `optimizer.step()`."""
-    ratios: list[float] = []
+    pairs: list[tuple[torch.Tensor, torch.Tensor]] = []
     for mod_name, _, lora_b in _iter_lora_modules(model):
         p_z, weight = _lookup_projector(projectors, mod_name), getattr(lora_b, "weight", None)
-        if p_z is None or weight is None or not weight.requires_grad or weight.grad is None:
+        if p_z is None or weight is None or not weight.requires_grad or (g := weight.grad) is None:
             continue
-        proj_g = (g32 := weight.grad.float()) @ p_z.to(device=weight.grad.device, dtype=torch.float32)
-        if (g_norm := float(torch.linalg.norm(g32).item())) > 1e-12:
-            ratios.append(float(torch.linalg.norm(proj_g).item()) / g_norm)
-        weight.grad.copy_(proj_g.to(dtype=weight.grad.dtype))
-    return round(sum(ratios) / len(ratios), 4) if ratios else 1.0
-
+        proj_g = (g32 := g if g.dtype == torch.float32 else g.float()) @ _to_fp32(p_z, g.device)
+        if return_ratio:
+            pairs.append((torch.linalg.norm(proj_g), torch.linalg.norm(g32)))
+        g.copy_(proj_g if g.dtype == torch.float32 else proj_g.to(dtype=g.dtype))
+    return _batched_ratio(pairs) if return_ratio else 1.0
 @torch.no_grad()
-def project_lora_b_step(model: nn.Module, projectors: Mapping[str, torch.Tensor], *, baseline_b: Mapping[str, torch.Tensor] | None = None, prev_b: MutableMapping[str, torch.Tensor] | None = None, update_prev_b: bool = True) -> float:
+def project_lora_b_step(model: nn.Module, projectors: Mapping[str, torch.Tensor], *, baseline_b: Mapping[str, torch.Tensor] | None = None, prev_b: MutableMapping[str, torch.Tensor] | None = None, update_prev_b: bool = True, return_ratio: bool = True) -> float:
     """Apply exact post-AdamW `B <- B_0 + (B - B_0) @ P_z` and return true per-step retention."""
-    ratios: list[float] = []
+    pairs: list[tuple[torch.Tensor, torch.Tensor]] = []
     for mod_name, _, lora_b in _iter_lora_modules(model):
         p_z, weight = _lookup_projector(projectors, mod_name), getattr(lora_b, "weight", None)
         if p_z is None or weight is None or not weight.requires_grad:
             continue
-        p_dev, w32 = p_z.to(device=weight.device, dtype=torch.float32), weight.data.to(dtype=torch.float32)
+        p_dev, w32 = _to_fp32(p_z, weight.device), (weight.data if weight.dtype == torch.float32 else weight.data.to(dtype=torch.float32))
         p_key, b_key, used_prev = _resolve_b_key(mod_name, prev_b), _resolve_b_key(mod_name, baseline_b), False
-        if prev_b is not None and p_key is not None:
-            sd = w32 - prev_b[p_key].to(device=weight.device, dtype=torch.float32)
-            if (sd_norm := float(torch.linalg.norm(sd).item())) > 1e-12:
-                ratios.append(float(torch.linalg.norm(sd @ p_dev).item()) / sd_norm)
+        if baseline_b is not None and b_key is None:
+            raise KeyError(f"baseline_b missing key for module {mod_name!r}")
+        if return_ratio and prev_b is not None and p_key is not None:
+            pairs.append((torch.linalg.norm((sd := w32 - _to_fp32(prev_b[p_key], weight.device)) @ p_dev), torch.linalg.norm(sd)))
             used_prev = True
-        b0 = baseline_b[b_key].to(device=weight.device, dtype=torch.float32) if (baseline_b is not None and b_key is not None) else None
+        b0 = _to_fp32(baseline_b[b_key], weight.device) if (baseline_b is not None and b_key is not None) else None
         proj_d = (delta := (w32 - b0 if b0 is not None else w32)) @ p_dev
-        if not used_prev and (d_norm := float(torch.linalg.norm(delta).item())) > 1e-12:
-            ratios.append(float(torch.linalg.norm(proj_d).item()) / d_norm)
-        weight.data.copy_(((b0 + proj_d) if b0 is not None else proj_d).to(dtype=weight.dtype))
+        if return_ratio and not used_prev:
+            pairs.append((torch.linalg.norm(proj_d), torch.linalg.norm(delta)))
+        out = (b0 + proj_d) if b0 is not None else proj_d
+        weight.data.copy_(out if weight.dtype == torch.float32 else out.to(dtype=weight.dtype))
         if update_prev_b and prev_b is not None and prev_b is not baseline_b and isinstance(prev_b, MutableMapping):
-            prefix = f"{mod_name}." if mod_name else ""
-            prev_b[p_key or b_key or f"{prefix}lora_B.default.weight"] = weight.detach().to(device="cpu", dtype=torch.float32).clone()
-    return round(sum(ratios) / len(ratios), 4) if ratios else 1.0
+            prev_b[p_key or b_key or f"{mod_name + '.' if mod_name else ''}lora_B.default.weight"] = weight.detach().to(device="cpu", dtype=torch.float32).clone()
+    return _batched_ratio(pairs) if return_ratio else 1.0

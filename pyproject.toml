@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "nullspace-lora"
-version = "1.1.0"
-description = "179-LOC drop-in LoRA null-space KL-drift limiter (PyTorch/PEFT & Apple MLX), validated in a <4K-LOC Lean 4.36 RLVR harness."
+version = "2.0.0"
+description = "186-LOC drop-in LoRA null-space KL-drift limiter (PyTorch/PEFT & Apple MLX), validated across SFT, continual learning, online Math GRPO & Lean 4.36 RLVR."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
@@ -66,6 +66,10 @@ bench = [
     "accelerate>=1.2.0",
     "datasets>=3.0.0",
     "huggingface-hub>=0.28.0",
+    "langdetect>=1.0.9",
+    "nltk>=3.9.0",
+    "scipy>=1.14.0",
+    "sympy>=1.13.0",
 ]
 dev = [
     "pytest>=8.3.0",
@@ -78,6 +82,22 @@ nullspace-lora = "nullspace_lora.loop:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["nullspace_lora"]
+
+[tool.hatch.build.targets.sdist]
+exclude = [
+    "/paper",
+    "/launch_assets",
+    "/.v2_bench_cache",
+    "/.sft_bench_cache",
+    "/.arena_cache",
+    "*.png",
+    "*.pdf",
+    "*.pyc",
+    "*.aux",
+    "*.log",
+    "*.blg",
+    "raw_shards",
+]
 
 [tool.ruff]
 target-version = "py311"
