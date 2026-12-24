@@ -357,8 +357,8 @@ def _fix_math_bars_and_ltgt(expr: str, *, is_display: bool) -> str:
     if is_display:
         s = s.replace(r"\{", r"\lbrace ")
         s = s.replace(r"\}", r"\rbrace ")
-        s = s.replace(r"\,", r"\thinspace ")
-        s = s.replace(r"\;", r"\thickspace ")
+        s = s.replace(r"\,", " ")
+        s = s.replace(r"\;", " ")
         s = s.replace(r"\!", "")
 
     # G3: pair \| -> \lVert / \rVert and raw | -> \lvert / \rvert
@@ -721,7 +721,8 @@ def _render_display_equation(
             row = re.sub(r"\s+", " ", row).strip()
             row = _fix_math_bars_and_ltgt(row, is_display=True)
             clean_rows.append(row)
-        expr = r"\begin{gathered} " + r" \\ ".join(clean_rows) + r" \end{gathered}"
+        prefix = "> " if in_blockquote else ""
+        return "\n\n".join(f"{prefix}$$ {r} $$" for r in clean_rows), has_qed
     else:
         if r"\begin{aligned}" in s and r"\\" not in s:
             s = s.replace(r"\begin{aligned}", "").replace(r"\end{aligned}", "")
@@ -729,7 +730,7 @@ def _render_display_equation(
         s = re.sub(r"\s+", " ", s).strip()
         expr = _fix_math_bars_and_ltgt(s, is_display=True)
 
-    tag = f" \\tag{{{eq_num}}}" if eq_num is not None else ""
+    tag = f" \\qquad \\text{{({eq_num})}}" if eq_num is not None else ""
     line = f"$$ {expr}{tag} $$"
     if in_blockquote:
         return f"> {line}", has_qed
@@ -1598,6 +1599,9 @@ def validate_paper_markdown(
             errs.append(f"Leaked \\begin{{{m.group(1)}}}")
     if r"\operatorname" in md:
         errs.append("Disallowed GitHub MathJax macro '\\operatorname' found (use \\mathrm)")
+    for bad_macro in (r"\thickspace", r"\thinspace", r"\tag{"):
+        if bad_macro in md:
+            errs.append(f"Unsupported/broken GitHub MathML macro {bad_macro!r} found")
 
     # Headings count (exact 18, zero math in headings)
     headings = re.findall(r"^(#{1,6})\s+(.+?)\s*$", md, flags=re.M)
