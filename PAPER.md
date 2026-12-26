@@ -1,6 +1,6 @@
 # NullSpace-LoRA: Rank-r Right-Null-Space Projection and Post-Step Pullback for Drift-Limited Adaptation
 
-**NullSpace-LoRA Contributors** · Preprint (`v2.0.0`) · **Built with Llama**
+**Henry Smith** · Preprint (`v2.0.0`) · **Built with Llama**
 
 License: [MIT](LICENSE) (code) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) (paper) · Upstream notices in [NOTICE](NOTICE)
 

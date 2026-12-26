@@ -1293,7 +1293,7 @@ def render_paper_markdown(paper_dir: Path) -> str:
     ]
     out_blocks: list[str] = [
         f"# {h1_title}",
-        "**NullSpace-LoRA Contributors** · Preprint (`v2.0.0`) · **Built with Llama**",
+        "**Henry Smith** · Preprint (`v2.0.0`) · **Built with Llama**",
         (
             "License: [MIT](LICENSE) (code) · "
             "[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) (paper) · "

@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE", "NOTICE", "LICENSES/*.txt"]
-authors = [{ name = "NullSpace-LoRA Contributors" }]
+authors = [{ name = "Henry Smith" }]
 keywords = ["lora", "null-space-projection", "kl-drift", "continual-learning", "pytorch", "mlx", "lean4", "rlvr"]
 classifiers = [
     "Development Status :: 4 - Beta",

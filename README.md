@@ -314,7 +314,7 @@ NULLSPACE_LORA_BACKUP_DIR=/content/drive/MyDrive/nullspace_lora_backups bash scr
 ```bibtex
 @software{nullspace_lora_2026,
   title   = {NullSpace-LoRA: Rank-r Right-Null-Space Projection and Post-Step Pullback for Drift-Limited Adaptation},
-  author  = {NullSpace-LoRA Contributors},
+  author  = {Smith, Henry},
   year    = {2026},
   version = {2.0.0},
   note    = {Frozen engine commit 95e5d26 + zero-sync fast path d9fdbaad},
